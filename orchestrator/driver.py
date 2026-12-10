@@ -50,8 +50,6 @@ from . import verifiers, workareas
 from . import state as st
 
 IMPLEMENTATION_SIZE_ACK = "IMPLEMENTATION_SIZE_CUTOFF_ACK"
-FULL_VERIFICATION_SLICE_INTERVAL = 4
-MILESTONE_VERIFICATION_INTERVAL = 5
 
 
 class _NoIndependentReclassifier(runners.RunnerError):
@@ -682,9 +680,7 @@ class ReviewedWorkLifecycle(object):
             )
             if (
                 verification_event is None
-                or not self.host._verification_completes_checkpoint(
-                    unit, verification_event
-                )
+                or not self.host._verification_completes_checkpoint(verification_event)
             ):
                 return None
             production_result = self._verification_production_result(
@@ -1823,27 +1819,16 @@ class Driver(object):
                 return event
         return None
 
-    def _current_complete_verification_event(self, unit, event_seq=None):
-        """Return a current green proof, including at milestone closure."""
-        return self._current_verification_event(unit, event_seq, require_green=True)
-
-    def _current_checkpoint_completion_event(self, unit, event_seq=None):
-        """A periodic checkpoint may complete without certifying a green suite."""
-        return self._current_verification_event(unit, event_seq, require_green=False)
-
-    def _verification_completes_checkpoint(self, unit, event):
-        if event.get("stable") is not True:
-            return False
-        if event.get("status") in ("passed", "no_suite"):
-            return event.get("ok") is True
-        return bool(
-            event.get("status") == "not_verified"
-            and event.get("ok") is False
-            and event.get("deferred_failures")
-            and self._periodic_checkpoint_context(unit) is not None
+    @staticmethod
+    def _verification_completes_checkpoint(event):
+        return (
+            event.get("stable") is True
+            and event.get("status") in ("passed", "no_suite")
+            and event.get("ok") is True
         )
 
-    def _current_verification_event(self, unit, event_seq, require_green):
+    def _current_complete_verification_event(self, unit, event_seq=None):
+        """Return only a completed suite for the current bytes and commands."""
         if not self.reviewed_work._is_complete_verification(unit):
             return None
         fingerprint = self._verification_candidate_fingerprint()
@@ -1855,8 +1840,7 @@ class Driver(object):
                 and (event_seq is None or event.get("seq") == event_seq)
                 and event.get("cadence")
                 == tasks.REVIEWED_COMPLETE_VERIFICATION
-                and self._verification_completes_checkpoint(unit, event)
-                and (not require_green or event.get("ok") is True)
+                and self._verification_completes_checkpoint(event)
                 and event.get("candidate_after") == fingerprint
                 and (
                     configured is None
@@ -1866,135 +1850,27 @@ class Driver(object):
                 return event
         return None
 
-    def _latest_full_verification_checkpoint(self):
-        """Latest full-suite proof whose logical slice actually closed.
-
-        A fixer can certify the suite before its delta and fresh reviews have
-        finished.  That proof is reusable only for the exact same bytes; it is
-        not a cadence anchor until the owning slice closes.  Requiring an
-        explicit cadence also excludes historical implementation baselines.
-        """
-        closed_after = set()
-        barriers = st.reconciliation_invalidation_barriers(self.state)
-        for event in reversed(self.state.get("events") or []):
-            if not st.event_survives_reconciliation_barrier(
-                self.state, event, barriers
-            ):
-                continue
-            if event.get("type") == "slice_closed":
-                closed_after.add(event.get("unit"))
-                continue
-            if (
-                event.get("type") == "verification"
-                and event.get("unit") in closed_after
-                and event.get("cadence") in (
-                    "four_slice_checkpoint", "milestone_final"
-                )
-                and event.get("status") in ("passed", "no_suite")
-                and event.get("ok") is True
-                and event.get("stable") is True
-            ):
-                return event
-        return None
-
-    def _completed_logical_slices_since_full_verification(self):
-        """Count completed slices, never their implementation parts."""
-        anchor = self._latest_full_verification_checkpoint()
-        after_seq = -1 if anchor is None else int(anchor.get("seq") or -1)
-        anchor_unit = None if anchor is None else anchor.get("unit")
-        by_key = {
-            st.unit_key(candidate): candidate
-            for candidate in self.state.get("units") or []
-        }
-        completed = set()
-        barriers = st.reconciliation_invalidation_barriers(self.state)
-        for event in self.state.get("events") or []:
-            if (
-                event.get("type") != "slice_closed"
-                or int(event.get("seq") or -1) <= after_seq
-                or event.get("unit") == anchor_unit
-                or not st.event_survives_reconciliation_barrier(
-                    self.state, event, barriers
-                )
-            ):
-                continue
-            closed = by_key.get(event.get("unit"))
-            if (
-                closed is None
-                or closed.get("kind") != st.UNIT_SLICE_IMPL
-                or closed.get("implementation_cut")
-            ):
-                continue
-            completed.add(closed.get("slice_id"))
-        return len(completed)
-
-    def _full_verification_cadence(self, unit):
-        """Return the only two ordinary reasons to run the complete suite."""
+    def _in_slice_verification_cadence(self, unit):
+        """Legacy milestones verify on their last implementation part."""
         if (
-            unit.get("kind") != st.UNIT_SLICE_IMPL
+            self._milestone_verification_cadence_active()
+            or unit.get("kind") != st.UNIT_SLICE_IMPL
             or unit.get("implementation_cut")
         ):
             return None
         plan = st.planned_execution_units(self.state)
-        milestone_final = bool(
-            plan and st.unit_identity(unit) == plan[-1]
-        )
-        if milestone_final:
+        if plan and st.unit_identity(unit) == plan[-1]:
             return "milestone_final"
-        completed = self._completed_logical_slices_since_full_verification()
-        if completed + 1 >= FULL_VERIFICATION_SLICE_INTERVAL:
-            return "four_slice_checkpoint"
         return None
 
-    def _invalidated_suite_checkpoint_cadence(self, unit):
-        """Keep an unsatisfied checkpoint due across plan and unit changes."""
-        if (
-            unit.get("kind") != st.UNIT_SLICE_IMPL
-            or unit.get("implementation_cut")
-        ):
-            return None
-        key = st.unit_key(unit)
-        for event in reversed(self.state.get("events") or []):
-            if event.get("type") == "verification":
-                if (
-                    event.get("ok") is True
-                    and event.get("stable") is True
-                    and event.get("status") in ("passed", "no_suite")
-                ):
-                    return None
-                if (
-                    event.get("stable") is True
-                    and event.get("status") == "failed"
-                    and event.get("cadence") in (
-                        "four_slice_checkpoint", "milestone_final"
-                    )
-                ):
-                    return event["cadence"]
-                if (
-                    event.get("unit") == key
-                    and event.get("status") == "invalidated"
-                    and event.get("stable") is False
-                    and event.get("cadence") in (
-                        "four_slice_checkpoint", "milestone_final"
-                    )
-                ):
-                    return event["cadence"]
-            if (
-                event.get("type") == "suite_checkpoint_rerun_required"
-                and event.get("cadence") in (
-                    "four_slice_checkpoint", "milestone_final"
-                )
-            ):
-                return event["cadence"]
-        return None
-
-    def _in_slice_verification_cadence(self, unit):
-        if self._milestone_verification_cadence_active():
-            return None
-        return (
-            self._invalidated_suite_checkpoint_cadence(unit)
-            or self._full_verification_cadence(unit)
-        )
+    def _verification_cadence(self, unit):
+        if not self.reviewed_work._is_complete_verification(unit):
+            return self._in_slice_verification_cadence(unit)
+        if unit["kind"] == st.UNIT_MILESTONE_VERIFICATION:
+            record = tasks.task_record(self.state, unit["reviewed_task_id"])
+            if not self._matches_final_scope(record, self._final_verification_scope()):
+                return None
+        return tasks.REVIEWED_COMPLETE_VERIFICATION
 
     def _review_evidence_inputs(self, unit):
         """Return immutable review evidence plus this episode's hot rules.
@@ -3510,7 +3386,6 @@ class Driver(object):
                 workspace=self.workspace,
                 correction=repair_error,
                 configured_suite_commands=configured_commands,
-                periodic_checkpoint=self._periodic_checkpoint_context(unit),
             )
 
         return prepare
@@ -4436,35 +4311,47 @@ class Driver(object):
             ) == st.MILESTONE_VERIFICATION_CADENCE_VERSION
         )
 
-    def _active_completed_milestone_deep_tasks(self):
-        """Current contiguous logical-slice ancestry, in plan order."""
-        if not self._deep_slice_composition_active():
-            return []
-        execution = st.planned_execution_units(self.state)
-        by_identity = {
-            st.unit_identity(unit): unit for unit in self.state.get("units") or []
+    def _final_verification_scope(self):
+        """Bind the final check to the entire sealed plan and its active tasks."""
+        slices = self.state["milestone"]["slices"]
+        if not slices:
+            return None
+        units = {st.unit_identity(unit): unit for unit in self.state["units"]}
+        last_parts = {}
+        for identity in st.planned_execution_units(self.state):
+            unit = units.get(identity)
+            if unit is None or unit["status"] != st.U_SEALED:
+                return None
+            if identity[0] == st.UNIT_SLICE_IMPL:
+                last_parts[identity[1]] = unit
+
+        slice_ids = [item["id"] for item in slices]
+        deep_ids = []
+        if self._deep_slice_composition_active():
+            for slice_id in slice_ids:
+                child = tasks.task_record(
+                    self.state, last_parts[slice_id]["reviewed_task_id"]
+                )
+                relation = child["parent"]
+                parent = tasks.task_record(self.state, relation["task_id"])
+                if (
+                    relation["phase"] != "implementation"
+                    or (child.get("result") or {}).get("status") != "success"
+                    or (parent.get("result") or {}).get("status") != "success"
+                ):
+                    return None
+                deep_ids.append(parent["id"])
+        return {
+            "completed_slice_ids": slice_ids,
+            "completed_deep_task_ids": deep_ids,
+            "final": True,
         }
-        completed = []
-        for slice_info in self.state["milestone"]["slices"]:
-            implementations = [
-                identity for identity in execution
-                if identity[0] == st.UNIT_SLICE_IMPL
-                and identity[1] == slice_info["id"]
-            ]
-            unit = by_identity.get(implementations[-1])
-            if unit is None or unit.get("status") != st.U_SEALED:
-                break
-            child = tasks.task_record(self.state, unit["reviewed_task_id"])
-            relation = child["parent"]
-            parent = tasks.task_record(self.state, relation["task_id"])
-            if (
-                relation["phase"] != "implementation"
-                or (child.get("result") or {}).get("status") != "success"
-                or (parent.get("result") or {}).get("status") != "success"
-            ):
-                break
-            completed.append((slice_info["id"], parent))
-        return completed
+
+    def _matches_final_scope(self, record, scope):
+        context = self._milestone_verification_context(record)
+        return scope is not None and all(
+            context.get(key) == value for key, value in scope.items()
+        )
 
     @staticmethod
     def _milestone_verification_context(record):
@@ -4488,32 +4375,7 @@ class Driver(object):
             and unit.get("reviewed_task_id") == record["id"]
         )
 
-    def _periodic_checkpoint_context(self, unit):
-        """Scope exceptions to the current nonfinal milestone checkpoint only."""
-        if (
-            not self._milestone_verification_cadence_active()
-            or unit.get("kind") != st.UNIT_MILESTONE_VERIFICATION
-        ):
-            return None
-        record = tasks.task_record(self.state, unit["reviewed_task_id"])
-        context = self._milestone_verification_context(record)
-        if not context or not context.get("periodic") or context.get("final"):
-            return None
-        completed = self._active_completed_milestone_deep_tasks()
-        if context["completed_deep_task_ids"] != [
-            task["id"] for _slice_id, task in completed
-        ]:
-            return None
-        slices = self.state["milestone"]["slices"]
-        if len(completed) >= len(slices):
-            return None
-        return {
-            "completed_slice_ids": [slice_id for slice_id, _task in completed],
-            "pending_slice_ids": [item["id"] for item in slices[len(completed):]],
-            "skeleton_path": self._skeleton_artifact(),
-        }
-
-    def _milestone_verification_succeeded(self, record, current=False):
+    def _milestone_verification_succeeded(self, record):
         if (record.get("result") or {}).get("status") != "success":
             return False
         unit = self._milestone_verification_unit(record)
@@ -4523,10 +4385,7 @@ class Driver(object):
             or unit.get("gate_commit") != native.get("gate_commit")
         ):
             return False
-        return bool(
-            not current
-            or self._current_complete_verification_event(unit) is not None
-        )
+        return self._current_complete_verification_event(unit) is not None
 
     def _consume_milestone_verification_result(self, unit, result=None):
         if unit.get("kind") != st.UNIT_MILESTONE_VERIFICATION:
@@ -4570,7 +4429,7 @@ class Driver(object):
         return True
 
     def _prepare_milestone_verification(self):
-        """Recover, block on, or admit the one verification currently due."""
+        """Retire superseded checks and admit verification only at closure."""
         if not self._milestone_verification_cadence_active():
             return False
         changed = False
@@ -4598,49 +4457,40 @@ class Driver(object):
                 self._save()
             return changed
 
-        completed = self._active_completed_milestone_deep_tasks()
-        deep_ids = [record["id"] for _slice_id, record in completed]
-        slice_ids = [slice_id for slice_id, _record in completed]
-        count = len(completed)
-        final = bool(
-            self.state["milestone"]["slices"]
-            and count == len(self.state["milestone"]["slices"])
-        )
-        periodic = bool(
-            count and count % MILESTONE_VERIFICATION_INTERVAL == 0
-        )
-        due = periodic or final
+        scope = self._final_verification_scope()
         records = self._milestone_verification_records()
-
+        matching = []
         for record in records:
             context = self._milestone_verification_context(record)
-            if record["result"] is None and (
-                context["completed_deep_task_ids"] != deep_ids or not due
-            ):
-                changed = bool(self._terminalize_milestone_verification(
-                    self._milestone_verification_unit(record),
-                    "verification superseded by active milestone ancestry",
-                ) or changed)
+            # A previous periodic run cannot certify a shortened final plan,
+            # even when the completed slices and repository bytes are identical.
+            if self._matches_final_scope(record, scope):
+                matching.append(record)
+            elif record["result"] is None:
+                unit = self._milestone_verification_unit(record)
+                # A repair already in progress owns its delta until review.
+                # Finish that handoff before advancing to another slice.
+                if (
+                    unit.get("brainstorming_wait") or unit.get("brainstorming_resume")
+                    or unit.get("active_task")
+                    or unit["status"] == st.U_DELTA_REVIEW
+                    or (unit["status"] == st.U_FIXING and (
+                        unit.get("fix_loop_rounds") or unit.get("killed_fix_notice")
+                    ))
+                ):
+                    return changed
+                reason = (
+                    "verification superseded by active milestone ancestry"
+                    if context.get("final")
+                    else "intermediate verification superseded by final-only policy"
+                )
+                changed = self._terminalize_milestone_verification(
+                    unit, reason
+                ) or changed
 
-        matching = [
-            record for record in records
-            if self._milestone_verification_context(record)[
-                "completed_deep_task_ids"
-            ] == deep_ids
-        ]
-        periodic_satisfied = any(
-            self._milestone_verification_succeeded(record)
-            for record in matching
-        )
-        final_satisfied = any(
-            self._milestone_verification_succeeded(record, current=True)
-            for record in matching
-        )
-        needed = bool(
-            periodic and not periodic_satisfied
-            or final and not final_satisfied
-        )
-        if not needed:
+        if scope is None or any(
+            self._milestone_verification_succeeded(record) for record in matching
+        ):
             if changed:
                 self._save()
             return changed
@@ -4695,12 +4545,8 @@ class Driver(object):
             key: copy.deepcopy(value) for key, value in configuration.items()
             if key != "task_kind"
         }
-        context = {
-            "completed_deep_task_ids": deep_ids,
-            "completed_slice_ids": slice_ids,
-            "periodic": periodic,
-            "final": final,
-        }
+        slice_ids = scope["completed_slice_ids"]
+        context = dict(scope, periodic=False)
         record = tasks.admit_task(
             self.state,
             {
@@ -4710,7 +4556,7 @@ class Driver(object):
                 "request": {
                     "work_area": self._task_work_area(),
                     "request": "Run complete repository verification after %d "
-                    "completed logical slices." % count,
+                    "completed logical slices." % len(slice_ids),
                     "context": {
                         "unit": st.unit_key(unit),
                         "milestone_verification": context,
@@ -4729,8 +4575,8 @@ class Driver(object):
             unit=st.unit_key(unit),
             task_id=record["id"],
             completed_slice_ids=slice_ids,
-            periodic=periodic,
-            final=final,
+            periodic=False,
+            final=True,
         )
         self._save()
         return True
@@ -4738,15 +4584,10 @@ class Driver(object):
     def _milestone_final_verification_current(self):
         if not self._milestone_verification_cadence_active():
             return False
-        completed = self._active_completed_milestone_deep_tasks()
-        if len(completed) != len(self.state["milestone"]["slices"]):
-            return False
-        deep_ids = [record["id"] for _slice_id, record in completed]
-        return any(
-            self._milestone_verification_context(record)[
-                "completed_deep_task_ids"
-            ] == deep_ids
-            and self._milestone_verification_succeeded(record, current=True)
+        scope = self._final_verification_scope()
+        return scope is not None and any(
+            self._matches_final_scope(record, scope)
+            and self._milestone_verification_succeeded(record)
             for record in self._milestone_verification_records()
         )
 
@@ -6820,6 +6661,16 @@ class Driver(object):
                     **rethink_completion,
                 )
             st.ensure_due_unit(self.state)
+            # Removing the entire unfinished suffix leaves no implementation
+            # to run the legacy final check. Use the normal final task instead.
+            if (
+                not self._milestone_verification_cadence_active()
+                and not self.state.get("reviewed_task")
+                and self._final_verification_scope() is not None
+            ):
+                milestone[st.MILESTONE_VERIFICATION_CADENCE_KEY] = (
+                    st.MILESTONE_VERIFICATION_CADENCE_VERSION
+                )
         except Exception:
             self.state = baseline
             raise
@@ -12071,9 +11922,17 @@ class Driver(object):
             and isinstance(source.get("suite_repair"), dict)
             else None
         )
-        periodic_checkpoint = self._periodic_checkpoint_context(unit)
-        if suite_repair and periodic_checkpoint is not None:
-            suite_repair = dict(suite_repair, periodic_checkpoint=periodic_checkpoint)
+        queued_findings = copy.deepcopy(unit.get("fix_queue") or [])
+        # Preserve a legacy in-slice failure's diagnostics without handing
+        # its old full-suite certification instructions to the fixer.
+        if suite_repair and self._verification_cadence(unit) is None:
+            suite_repair = None
+            for finding in queued_findings:
+                if "failure_account" in finding:
+                    finding["example"] = "Repair the failure and run focused checks."
+                    finding["validity"]["incremental_harm"] = (
+                        "The reported failure needs triage before this slice can seal."
+                    )
         max_loops = self._reviewed_limit(unit, "max_fix_loops")
         cap_agreement = (source.get("brainstorming_agreement") or {})
         mandatory_application_retry = bool(
@@ -12196,7 +12055,7 @@ class Driver(object):
             self.workspace,
             self._goal_for(unit),
             self._unit_desc(unit),
-            unit.get("fix_queue") or [],
+            queued_findings,
             [] if suite_checkpoint_origin else self._registry(),
             unit_kind=self._review_unit_kind(unit),
             amendments=(authority or {}).get("amendments"),
@@ -12241,9 +12100,6 @@ class Driver(object):
             ),
             suite_repair_cadence=(
                 suite_repair.get("cadence") if suite_repair else None
-            ),
-            suite_repair_periodic_checkpoint=(
-                periodic_checkpoint if suite_repair else None
             ),
             )
             application_handoff = self._brainstorming_application_handoff(
@@ -12354,9 +12210,7 @@ class Driver(object):
                                 if suite_repair else {}
                             ),
                         },
-                        queued_findings=copy.deepcopy(
-                            unit.get("fix_queue") or []
-                        ),
+                        queued_findings=queued_findings,
                     ),
                     episode_unit=unit,
                 )
@@ -12768,19 +12622,7 @@ class Driver(object):
             and self.reviewed_work._is_complete_verification(unit)
         ):
             unit["complete_verification_review_required"] = True
-        if suite_repair and periodic_checkpoint is not None:
-            # A periodic fixer owns the actionable defect, not future slices.
-            # Only the next checkpoint classifies the resulting complete suite.
-            if not fix_workspace_changed and source.get("type") == "suite_checkpoint":
-                unit["fix_queue"] = []
-                unit["fix_source"] = None
-                unit.pop("phantom_retried", None)
-                st.transition_unit(
-                    self.state, unit, st.U_PRE_SEAL_VERIFY,
-                    reason="periodic failure triaged; fresh checkpoint required",
-                )
-                return "periodic failure triaged; fresh checkpoint required"
-        elif suite_repair:
+        if suite_repair:
             certified_fingerprint = self._verification_candidate_fingerprint(
                 post_guard_snapshot
             )
@@ -13553,11 +13395,7 @@ class Driver(object):
                 )
                 return "pre-seal evidence stale; review cycle restarted"
 
-        cadence = (
-            tasks.REVIEWED_COMPLETE_VERIFICATION
-            if self.reviewed_work._is_complete_verification(unit)
-            else self._in_slice_verification_cadence(unit)
-        )
+        cadence = self._verification_cadence(unit)
         if cadence is None:
             st.append_event(
                 self.state,
@@ -13568,12 +13406,7 @@ class Driver(object):
                 reason=(
                     "documentation does not run the full suite"
                     if unit["kind"] != st.UNIT_SLICE_IMPL
-                    else (
-                        "complete verification runs as a sibling reviewed task"
-                        if self._milestone_verification_cadence_active()
-                        else "full suite runs every four completed logical "
-                        "slices and at milestone close"
-                    )
+                    else "the complete suite runs only at milestone closure"
                 ),
             )
             closed = self._complete_seal_from_reviews(unit)
@@ -13716,10 +13549,6 @@ class Driver(object):
             event_fields["failure_account"] = copy.deepcopy(
                 output["failure_account"]
             )
-        if accepted and returned_status == "not_verified":
-            event_fields["deferred_failures"] = copy.deepcopy(
-                output["deferred_failures"]
-            )
         if accepted and returned_status == "blocked":
             event_fields["blocked_reason"] = output["blocked_reason"]
         if not accepted:
@@ -13749,20 +13578,6 @@ class Driver(object):
             raise StopStep("suite checkpoint blocked")
         if returned_status == "failed":
             failure_account = copy.deepcopy(output["failure_account"])
-            periodic_checkpoint = self._periodic_checkpoint_context(unit)
-            if periodic_checkpoint is not None:
-                # Re-entering a checkpoint must not reset the existing repair cap.
-                attempts = unit["verify_fix_attempts"]["pre_seal"]
-                cap = self._reviewed_limit(unit, "max_fix_loops")
-                if attempts >= cap:
-                    st.fail_run(
-                        self.state,
-                        "periodic suite did not converge after %d repair attempts" % cap,
-                        unit=unit, type_=self._reviewed_convergence_failure_type(unit),
-                    )
-                    self._save()
-                    raise StopStep("periodic suite repair cap")
-                unit["verify_fix_attempts"]["pre_seal"] = attempts + 1
             finding = {
                 "id": "suite-checkpoint-%d" % verification_event["seq"],
                 "severity": "P1",
@@ -13796,27 +13611,6 @@ class Driver(object):
                 # reply contract only echoes the finding identity/severity.
                 "failure_account": failure_account,
             }
-            if periodic_checkpoint is not None:
-                finding["validity"].update({
-                    "permitted_baseline": (
-                        "Only explicitly authorized failures from unchanged "
-                        "code owned by pending slices may remain NOT VERIFIED."
-                    ),
-                    "actual_outcome": (
-                        "The checkpoint reported a failure outside those exceptions."
-                    ),
-                    "incremental_harm": (
-                        "An unpermitted failure prevents this periodic checkpoint "
-                        "from completing."
-                    ),
-                })
-                finding["plain"] = (
-                    "Repair the failure outside the authorized periodic exceptions."
-                )
-                finding["example"] = (
-                    "Repair the current defect without pulling future work forward; "
-                    "a fresh checkpoint classifies the full suite after review."
-                )
             st.enter_fix_episode(
                 self.state,
                 unit,
@@ -14505,7 +14299,7 @@ class Driver(object):
         """Close a recovered sealing state without launching seal reviewers."""
         unit = unit if unit is not None else st.current_unit(self.state)
         if self.reviewed_work._is_complete_verification(unit):
-            verification_event = self._current_checkpoint_completion_event(
+            verification_event = self._current_complete_verification_event(
                 unit
             )
             if verification_event is not None:
@@ -14692,7 +14486,7 @@ class Driver(object):
                 verification_seq = seals[-1].get("verification_event_seq")
             if (
                 not isinstance(verification_seq, int)
-                or self._current_checkpoint_completion_event(
+                or self._current_complete_verification_event(
                     unit, event_seq=verification_seq
                 ) is None
             ):
@@ -14740,7 +14534,7 @@ class Driver(object):
             raise StopStep(str(exc))
         if (
             verification_seq is not None
-            and self._current_checkpoint_completion_event(
+            and self._current_complete_verification_event(
                 unit, event_seq=verification_seq
             ) is None
         ):
@@ -15417,6 +15211,10 @@ def cmd_resume(args):
                     != tasks.REVIEWED_COMPLETE_VERIFICATION
                 ):
                     raise ValueError("the failed verification must have a terminal result")
+                if not Driver._milestone_verification_context(record).get("final"):
+                    raise ValueError(
+                        "retired intermediate verification cannot change the final suite"
+                    )
             restored = st.resume_run(state)
             if commands is not None:
                 # The existing resume path admits a fresh verification task.
@@ -15562,8 +15360,8 @@ def main(argv=None):
             p.add_argument(
                 "--verification-command", action="append",
                 dest="verification_commands", metavar="COMMAND",
-                help="replace the next verification plan after a terminal "
-                     "milestone verification failure; repeat for ordered commands",
+                help="replace the suite after a terminal final verification "
+                     "failure; repeat for ordered commands",
             )
         if name == "run":
             p.add_argument("--max-steps", type=int, default=1000)

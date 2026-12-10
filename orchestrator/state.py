@@ -18,11 +18,8 @@ LLM orchestrators kept getting wrong):
 
 The unit sequence mirrors the canon cycle: one skeleton unit, then per slice
 a documentation unit and an implementation unit. Documentation goes straight
-through review without running the code suite. Implementations rely on their
-focused checks while bytes change; the complete suite runs after every four
-completed logical slices (implementation parts still count as one slice) and
-at milestone close. There is no full-suite tax per document, implementation
-part, or review/fix cycle.
+through review without running the code suite. Implementations use focused
+checks. The complete suite runs only at milestone closure.
 """
 
 import copy
@@ -1370,8 +1367,8 @@ def resume_run(state):
     """Operator-deliberate revival of a failed run (transient CLI failures:
     a logged-out reviewer, a quota window, a network hiccup).
 
-    Clears the failure, reopens the milestone, and restores every failed
-    unit to the status it was in when it failed (`failed_from`; a heuristic
+    Clears the failure, reopens the milestone, and restores failed work
+    to the status it was in when it failed (`failed_from`; a heuristic
     covers states recorded before that field existed). History is never
     rewritten — the run_failed event stays and a `resumed` event is
     appended. Raises ValueError when there is nothing to resume."""
@@ -1382,6 +1379,16 @@ def resume_run(state):
     for unit in state["units"]:
         if unit["status"] != U_FAILED:
             continue
+        # Superseded checks and previous attempts are terminal history.
+        # Only the final verification that stopped this run needs another attempt.
+        if unit["kind"] == UNIT_MILESTONE_VERIFICATION:
+            if unit_key(unit) != state["failure"].get("unit"):
+                continue
+            from orchestrator import tasks
+            record = tasks.task_record(state, unit["reviewed_task_id"])
+            context = record["order"]["request"]["context"]["milestone_verification"]
+            if record["result"] is not None and not context.get("final"):
+                continue
         target = unit.get("failed_from")
         if target not in UNIT_STATUSES or target in (
             U_FAILED, U_SEALED, U_REPAIRING

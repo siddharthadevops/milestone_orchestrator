@@ -543,8 +543,7 @@ class ReviewedCompleteVerificationTest(unittest.TestCase):
             certified_trees[-1],
         )
 
-    def test_slice_ten_leaves_milestone_cadence_and_old_records_unchanged(self):
-        self.assertEqual(drv.FULL_VERIFICATION_SLICE_INTERVAL, 4)
+    def test_complete_verification_preserves_executor_catalogue_and_old_records(self):
         catalogue = tasks.task_executor_catalogue()
         self.assertEqual(
             [entry["id"] for entry in catalogue],

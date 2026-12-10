@@ -1,15 +1,7 @@
-"""Focused regression coverage for scheduled full-suite verification.
+"""Legacy milestones run the complete suite only on the final implementation.
 
-The complete suite is a milestone-level checkpoint, not a per-unit tax:
-
-* skeleton and slice documentation never run it;
-* implementation starts directly, without a baseline suite;
-* every four completed logical slices run it once;
-* the milestone's final logical slice always runs it;
-* sequential implementation parts count as one logical slice.
-
-Review rounds continue to use only their focused checks.  These tests pin the
-deterministic scheduling and retain the existing full-suite repair coverage.
+Implementation and review retain focused checks. The final suite follows the
+last part's reviews and any repairs must still certify the finished candidate.
 """
 
 import json
@@ -183,10 +175,7 @@ def _clean_reviews():
     ]
 
 
-def _clean_milestone_script(
-    slice_count, split_slice=None, checkpoints=None
-):
-    checkpoints = checkpoints or {}
+def _clean_milestone_script(slice_count, split_slice=None):
     script = [_skeleton_step(slice_count)] + _clean_reviews()
     for slice_id in range(1, slice_count + 1):
         script.append(_doc_step(slice_id))
@@ -213,11 +202,6 @@ def _clean_milestone_script(
         else:
             script.append(_impl_step(slice_id))
             script.extend(_clean_reviews())
-        scheduled = checkpoints.get(slice_id)
-        if scheduled is not None:
-            script.extend(
-                scheduled if isinstance(scheduled, list) else [scheduled]
-            )
     return script
 
 
@@ -320,26 +304,14 @@ class TestVerificationChronology(DriverTestCase):
             )
             self.assertEqual(mock.script, [])
 
-    def test_every_four_logical_slices_and_final_with_split_parts(self):
+    def test_split_fourth_slice_runs_no_suite_before_the_final_slice(self):
         counter = "cadence-suite-count"
         command = _counter_command(counter)
         with tempfile.TemporaryDirectory(prefix="orch-verify-cadence-") as ws:
             path = init_state(ws, make_config(verification=[command]))
             mock = runners.MockRunner(
-                _clean_milestone_script(
-                    5,
-                    split_slice=4,
-                    checkpoints={
-                        4: _suite_step(
-                            command,
-                            side_effect=_increment_counter(counter),
-                        ),
-                        5: _suite_step(
-                            command,
-                            side_effect=_increment_counter(counter),
-                        ),
-                    },
-                )
+                _clean_milestone_script(5, split_slice=4)
+                + [_suite_step(command, side_effect=_increment_counter(counter))]
             )
             driver = drv.Driver(path, runner=mock)
 
@@ -347,32 +319,16 @@ class TestVerificationChronology(DriverTestCase):
 
             self.assertEqual(final.type, drv.A_DONE)
             self.assertEqual(mock.script, [])
-            self.assertEqual(_count(ws, counter), 2)
+            self.assertEqual(_count(ws, counter), 1)
             state = st.load(path)
             events = self._verification_events(state)
-            self.assertEqual(
-                [
-                    (
-                        event["unit"],
-                        event.get("cadence"),
-                        event.get("boundary"),
-                    )
-                    for event in events
-                ],
-                [
-                    (
-                        "slice_impl-04-c",
-                        "four_slice_checkpoint",
-                        "final",
-                    ),
-                    ("slice_impl-05", "milestone_final", "final"),
-                ],
-            )
-            self.assertTrue(all(event["ok"] for event in events))
-            self.assertTrue(all(not event.get("reused") for event in events))
-            self.assertFalse(any(
-                event.get("boundary") == "baseline" for event in events
-            ))
+            self.assertEqual(len(events), 1)
+            event = events[0]
+            self.assertEqual(event["unit"], "slice_impl-05")
+            self.assertEqual(event["cadence"], "milestone_final")
+            self.assertEqual(event["boundary"], "final")
+            self.assertTrue(event["ok"])
+            self.assertFalse(event.get("reused"))
 
             split_closures = [
                 event["unit"]
@@ -384,21 +340,14 @@ class TestVerificationChronology(DriverTestCase):
                 split_closures,
                 ["slice_impl-04", "slice_impl-04-b", "slice_impl-04-c"],
             )
-            self.assertFalse(any(
-                event["unit"] in {"slice_impl-04", "slice_impl-04-b"}
-                for event in events
-            ))
-
-            for event in events:
-                last_review_seq = max(
-                    candidate["seq"]
-                    for candidate in state["events"]
-                    if candidate["type"] == "round_recorded"
-                    and candidate.get("unit") == event["unit"]
-                    and candidate.get("kind")
-                    == contracts.KIND_REVIEW_ROUND
-                )
-                self.assertGreater(event["seq"], last_review_seq)
+            last_review_seq = max(
+                candidate["seq"]
+                for candidate in state["events"]
+                if candidate["type"] == "round_recorded"
+                and candidate.get("unit") == event["unit"]
+                and candidate.get("kind") == contracts.KIND_REVIEW_ROUND
+            )
+            self.assertGreater(event["seq"], last_review_seq)
 
     def test_mutating_suite_is_reused_after_reviews_of_its_final_bytes(self):
         counter = "mutating-suite-count"
@@ -411,13 +360,11 @@ class TestVerificationChronology(DriverTestCase):
 
         with tempfile.TemporaryDirectory(prefix="orch-verify-mutation-") as ws:
             path = init_state(ws, make_config(verification=[command]))
-            runner = runners.MockRunner(_clean_milestone_script(
-                1,
-                checkpoints={1: [
-                    _suite_step(command, side_effect=suite_effects),
-                    *_clean_reviews(),
-                ]},
-            ))
+            runner = runners.MockRunner(
+                _clean_milestone_script(1)
+                + [_suite_step(command, side_effect=suite_effects)]
+                + _clean_reviews()
+            )
             subject = drv.Driver(path, runner=runner)
 
             _actions, final = self.drive(subject, max_steps=60)
@@ -436,20 +383,15 @@ class TestVerificationChronology(DriverTestCase):
                 ["git", "show", "HEAD:snapshot.txt"], cwd=ws, text=True,
             ), "updated by the suite\n")
 
-    def test_milestone_final_runs_before_four_slices(self):
+    def test_short_milestone_verifies_only_the_last_part_of_its_final_slice(self):
         counter = "short-final-suite-count"
         command = _counter_command(counter)
         with tempfile.TemporaryDirectory(prefix="orch-verify-short-") as ws:
             path = init_state(ws, make_config(verification=[command]))
-            mock = runners.MockRunner(_clean_milestone_script(
-                3,
-                checkpoints={
-                    3: _suite_step(
-                        command,
-                        side_effect=_increment_counter(counter),
-                    ),
-                },
-            ))
+            mock = runners.MockRunner(
+                _clean_milestone_script(3, split_slice=3)
+                + [_suite_step(command, side_effect=_increment_counter(counter))]
+            )
             driver = drv.Driver(path, runner=mock)
 
             _actions, final = self.drive(driver, max_steps=80)
@@ -463,207 +405,69 @@ class TestVerificationChronology(DriverTestCase):
                     (event["unit"], event.get("cadence"))
                     for event in events
                 ],
-                [("slice_impl-03", "milestone_final")],
+                [("slice_impl-03-c", "milestone_final")],
             )
 
-    def test_milestone_final_wins_a_coincident_fourth_checkpoint(self):
-        with tempfile.TemporaryDirectory(prefix="orch-verify-coincident-") as ws:
-            path = init_state(ws, make_config())
+    def test_historical_four_slice_proof_cannot_certify_a_shortened_plan(self):
+        with tempfile.TemporaryDirectory(prefix="orch-verify-history-") as ws:
+            command = "python3 -m unittest"
+            path = init_state(ws, make_config(verification=[command]))
+            driver = drv.Driver(path, runner=runners.MockRunner([]))
+            driver.state["milestone"]["slices"] = _slices(5)
+            unit = st._new_unit(st.UNIT_SLICE_IMPL, 4)
+            driver.state["units"].append(unit)
+            fingerprint = driver._verification_candidate_fingerprint()
+            st.append_event(
+                driver.state, "verification", unit=st.unit_key(unit),
+                status="passed", ok=True, stable=True,
+                cadence="four_slice_checkpoint", commands=[command],
+                candidate_after=fingerprint,
+            )
+
+            self.assertIsNone(driver._in_slice_verification_cadence(unit))
+            driver.state["milestone"]["slices"].pop()
+            cadence = driver._in_slice_verification_cadence(unit)
+            self.assertEqual(cadence, "milestone_final")
+            self.assertIsNone(driver._matching_suite_verification(
+                unit, cadence, fingerprint, [command]
+            ))
+
+    def test_reconciliation_requires_fresh_final_proof_even_on_identical_bytes(self):
+        with tempfile.TemporaryDirectory(prefix="orch-verify-unwound-") as ws:
+            command = "python3 -m unittest"
+            path = init_state(ws, make_config(verification=[command]))
             driver = drv.Driver(path, runner=runners.MockRunner([]))
             driver.state["milestone"]["slices"] = _slices(4)
-            driver.state["units"] = [
-                st._new_unit(st.UNIT_SLICE_IMPL, slice_id)
-                for slice_id in range(1, 5)
-            ]
-            for slice_id in (1, 2, 3):
-                st.append_event(
-                    driver.state,
-                    "slice_closed",
-                    unit="slice_impl-%02d" % slice_id,
-                )
+            unit = st._new_unit(st.UNIT_SLICE_IMPL, 4)
+            driver.state["units"].append(unit)
+            fingerprint = driver._verification_candidate_fingerprint()
+            cadence = driver._in_slice_verification_cadence(unit)
+            self.assertEqual(cadence, "milestone_final")
+            proof = st.append_event(
+                driver.state, "verification", unit=st.unit_key(unit),
+                status="passed", ok=True, stable=True, cadence=cadence,
+                commands=[command], candidate_after=fingerprint,
+            )
+            self.assertEqual(driver._matching_suite_verification(
+                unit, cadence, fingerprint, [command]
+            ), proof)
 
-            self.assertEqual(
-                driver._full_verification_cadence(driver.state["units"][3]),
-                "milestone_final",
-            )
-
-    def test_checkpoint_counter_restarts_after_each_four_slices(self):
-        with tempfile.TemporaryDirectory(prefix="orch-verify-repeat-") as ws:
-            path = init_state(ws, make_config())
-            driver = drv.Driver(path, runner=runners.MockRunner([]))
-            driver.state["milestone"]["slices"] = _slices(9)
-            driver.state["units"] = [
-                st._new_unit(st.UNIT_SLICE_IMPL, slice_id)
-                for slice_id in range(1, 10)
-            ]
-
-            for slice_id in (1, 2, 3):
-                st.append_event(
-                    driver.state, "slice_closed",
-                    unit="slice_impl-%02d" % slice_id,
-                )
-            self.assertEqual(
-                driver._full_verification_cadence(driver.state["units"][3]),
-                "four_slice_checkpoint",
-            )
             st.append_event(
-                driver.state, "verification", unit="slice_impl-04",
-                status="passed", ok=True, stable=True,
-                cadence="four_slice_checkpoint",
-            )
-            self.assertEqual(
-                driver._full_verification_cadence(driver.state["units"][3]),
-                "four_slice_checkpoint",
-            )
-            st.append_event(
-                driver.state, "slice_closed", unit="slice_impl-04",
-            )
-            self.assertIsNone(
-                driver._full_verification_cadence(driver.state["units"][4])
-            )
-
-            for slice_id in (5, 6, 7):
-                st.append_event(
-                    driver.state, "slice_closed",
-                    unit="slice_impl-%02d" % slice_id,
-                )
-            self.assertEqual(
-                driver._full_verification_cadence(driver.state["units"][7]),
-                "four_slice_checkpoint",
-            )
-            st.append_event(
-                driver.state, "verification", unit="slice_impl-08",
-                status="no_suite", ok=True, stable=True,
-                cadence="four_slice_checkpoint",
-            )
-            st.append_event(
-                driver.state, "slice_closed", unit="slice_impl-08",
-            )
-            self.assertEqual(
-                driver._full_verification_cadence(driver.state["units"][8]),
-                "milestone_final",
-            )
-
-    def test_legacy_reused_fixer_certification_does_not_anchor_cadence(self):
-        with tempfile.TemporaryDirectory(prefix="orch-verify-reused-") as ws:
-            path = init_state(ws, make_config())
-            driver = drv.Driver(path, runner=runners.MockRunner([]))
-            driver.state["milestone"]["slices"] = _slices(13)
-            driver.state["units"] = [
-                st._new_unit(st.UNIT_SLICE_IMPL, slice_id)
-                for slice_id in range(1, 14)
-            ]
-            for slice_id in (1, 2, 3):
-                st.append_event(
-                    driver.state, "slice_closed",
-                    unit="slice_impl-%02d" % slice_id,
-                )
-            st.append_event(
-                driver.state, "verification", unit="slice_impl-04",
-                status="passed", ok=True, stable=True,
-                cadence="four_slice_checkpoint",
-            )
-            st.append_event(
-                driver.state, "slice_closed", unit="slice_impl-04",
-            )
-            for slice_id in (5, 6, 7):
-                st.append_event(
-                    driver.state, "slice_closed",
-                    unit="slice_impl-%02d" % slice_id,
-                )
-            st.append_event(
-                driver.state, "verification", unit="slice_impl-08",
-                ok=True, stable=True, reused=True,
-                cadence="four_slice_checkpoint",
-            )
-            st.append_event(
-                driver.state, "slice_closed", unit="slice_impl-08",
-            )
-
-            self.assertEqual(
-                driver._full_verification_cadence(driver.state["units"][8]),
-                "four_slice_checkpoint",
-            )
-            for slice_id in (9, 10, 11):
-                st.append_event(
-                    driver.state, "slice_closed",
-                    unit="slice_impl-%02d" % slice_id,
-                )
-            self.assertEqual(
-                driver._full_verification_cadence(driver.state["units"][11]),
-                "four_slice_checkpoint",
-            )
-
-    def test_reconciliation_barrier_invalidates_unwound_checkpoint_anchor(self):
-        with tempfile.TemporaryDirectory(prefix="orch-verify-unwound-") as ws:
-            path = init_state(ws, make_config())
-            driver = drv.Driver(path, runner=runners.MockRunner([]))
-            driver.state["milestone"]["slices"] = _slices(8)
-            driver.state["units"] = [
-                st._new_unit(st.UNIT_SLICE_IMPL, slice_id)
-                for slice_id in range(1, 9)
-            ]
-            for slice_id in (1, 2, 3):
-                st.append_event(
-                    driver.state,
-                    "slice_closed",
-                    unit="slice_impl-%02d" % slice_id,
-                    slice_id=slice_id,
-                )
-            st.append_event(
-                driver.state,
-                "verification",
-                unit="slice_impl-04",
-                status="passed",
-                cadence="four_slice_checkpoint",
-                ok=True,
-                stable=True,
-            )
-            st.append_event(
-                driver.state,
-                "slice_closed",
-                unit="slice_impl-04",
-                slice_id=4,
-            )
-            st.append_event(
-                driver.state,
-                "accepted_range_reconciliation_closed",
+                driver.state, "accepted_range_reconciliation_closed",
                 invalidated_slice_ids=[4],
             )
+            self.assertIsNone(driver._matching_suite_verification(
+                unit, cadence, fingerprint, [command]
+            ))
 
-            rebuilt = driver.state["units"][3]
-            self.assertEqual(
-                driver._full_verification_cadence(rebuilt),
-                "four_slice_checkpoint",
-            )
-
-            st.append_event(
-                driver.state,
-                "verification",
-                unit="slice_impl-04",
-                status="no_suite",
-                cadence="four_slice_checkpoint",
-                ok=True,
-                stable=True,
-            )
-            st.append_event(
-                driver.state,
-                "slice_closed",
-                unit="slice_impl-04",
-                slice_id=4,
-            )
-            self.assertIsNone(
-                driver._full_verification_cadence(driver.state["units"][4])
-            )
     def test_due_suite_failure_fixes_then_rereviews_before_seal(self):
         marker = "suite-green.marker"
         command = "test -f %s" % marker
         with tempfile.TemporaryDirectory(prefix="orch-verify-final-fix-") as ws:
             path = init_state(ws, make_config(verification=[command]))
-            mock = runners.MockRunner(_clean_milestone_script(
-                1,
-                checkpoints={1: _suite_step(command, status="failed")},
-            ))
+            mock = runners.MockRunner(
+                _clean_milestone_script(1) + [_suite_step(command, status="failed")]
+            )
             driver = drv.Driver(path, runner=mock)
 
             self.step_until(
@@ -758,10 +562,9 @@ class TestVerificationChronology(DriverTestCase):
         command = "python3 -m unittest"
         with tempfile.TemporaryDirectory(prefix="orch-verify-reject-fix-") as ws:
             path = init_state(ws, make_config(verification=[command]))
-            mock = runners.MockRunner(_clean_milestone_script(
-                1,
-                checkpoints={1: _suite_step(command, status="failed")},
-            ))
+            mock = runners.MockRunner(
+                _clean_milestone_script(1) + [_suite_step(command, status="failed")]
+            )
             driver = drv.Driver(path, runner=mock)
 
             self.step_until(
@@ -831,10 +634,9 @@ class TestVerificationChronology(DriverTestCase):
 
         with tempfile.TemporaryDirectory(prefix="orch-verify-commit-fix-") as ws:
             path = init_state(ws, make_config(verification=[command]))
-            mock = runners.MockRunner(_clean_milestone_script(
-                1,
-                checkpoints={1: _suite_step(command, status="failed")},
-            ))
+            mock = runners.MockRunner(
+                _clean_milestone_script(1) + [_suite_step(command, status="failed")]
+            )
             driver = drv.Driver(path, runner=mock)
 
             self.step_until(

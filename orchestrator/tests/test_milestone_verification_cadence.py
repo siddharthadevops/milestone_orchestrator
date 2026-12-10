@@ -1,4 +1,4 @@
-"""Focused proof for prospective sibling milestone verification cadence."""
+"""Final-only milestone verification and recovery of older checkpoints."""
 
 import copy
 import io
@@ -118,7 +118,7 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
         )
         return parent
 
-    def _fixture(self, total=6, completed=5, split=None, activated=True):
+    def _fixture(self, total=5, completed=5, split=None, activated=True):
         state = st.new_state("goal", self.workspace, self.config)
         state["milestone"][st.SKELETON_COMPOSITION_KEY] = 1
         state["milestone"][st.DEEP_SLICE_COMPOSITION_KEY] = 1
@@ -160,11 +160,8 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
     def _verification_records(self, subject):
         return subject._milestone_verification_records()
 
-    def _live_checkpoint(self, total=6, completed=5):
-        document = _document(range(1, total + 1)) + (
-            "\nIntermediate verification may leave unchanged consumers owned by "
-            "pending slices NOT VERIFIED. New or unmapped failures block.\n"
-        )
+    def _live_checkpoint(self):
+        document = _document(range(1, 6))
         for path, content in (
             ("skeleton.md", document),
             ("slice.md", "# Slice\n"),
@@ -173,7 +170,7 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
             base.write_file(path, content)(self.workspace)
         self._git("add", "-A")
         self._git("commit", "-qm", "verification authority")
-        subject = self._fixture(total=total, completed=completed)
+        subject = self._fixture()
         subject.state["milestone"]["slices"] = canonical_plan.validate_canonical_plan(
             document
         )["projection"]
@@ -185,7 +182,7 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
         return subject, unit
 
     @staticmethod
-    def _checkpoint_reply(status="not_verified", owner=6):
+    def _checkpoint_reply(status):
         output = {
             "kind": "suite_checkpoint", "status": status,
             "commands": [base.VERIFY_CMD],
@@ -193,21 +190,19 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
             "results": [{
                 "command": base.VERIFY_CMD,
                 "exit_code": 0 if status == "passed" else 1,
-                "evidence": "Unchanged old consumer needs the pending migration.",
+                "evidence": "The full suite finished with status %s." % status,
             }],
         }
         if status == "not_verified":
             output["deferred_failures"] = [{
-                "command": base.VERIFY_CMD, "owner_slice_id": owner,
+                "command": base.VERIFY_CMD, "owner_slice_id": 6,
                 "authorization": "skeleton.md: intermediate verification exception",
-                "evidence": "The unchanged consumer is owned by slice %d; all "
-                            "failures come from this removed API." % owner,
+                "evidence": "The unchanged consumer is owned by slice 6.",
             }]
         elif status == "failed":
             output["failure_account"] = {
                 "command": base.VERIFY_CMD, "exit_code": 1,
-                "diagnostics": "A new current-slice defect remains in app.txt, "
-                               "in addition to an authorized future consumer failure.",
+                "diagnostics": "A current-slice defect remains in app.txt.",
                 "affected_tests": ["current_slice_regression"],
             }
         return output
@@ -229,9 +224,9 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
             "reason": "The prior review deferred the helper changes.",
         })
 
-    def test_periodic_not_verified_completes_and_resumes_without_green_proof(self):
+    def test_final_gate_recovers_unconsumed_pass_without_running_again(self):
         subject, unit = self._live_checkpoint()
-        reply = self._checkpoint_reply()
+        reply = self._checkpoint_reply("passed")
         _note, sealed, _context, result = self._run_checkpoint(
             subject, unit, reply,
             side_effect=base.write_file("snapshot.txt", "normal suite output\n"),
@@ -239,11 +234,7 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
         self.assertIs(sealed, unit)
         self.assertEqual(result["status"], "success")
         self.assertEqual(result["native_result"]["production_result"], reply)
-        self.assertIsNotNone(subject._current_checkpoint_completion_event(unit))
-        self.assertIsNone(subject._current_complete_verification_event(unit))
-        event = subject._current_checkpoint_completion_event(unit)
-        self.assertFalse(event["ok"])
-        self.assertEqual(event["deferred_failures"], reply["deferred_failures"])
+        self.assertIsNotNone(subject._current_complete_verification_event(unit))
         self.assertEqual(unit["fix_queue"], [])
         self.assertEqual(self._git("show", "HEAD:snapshot.txt"), "normal suite output")
         self.assertEqual(self._git("status", "--porcelain"), "")
@@ -253,33 +244,14 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
         self.assertTrue(subject._prepare_milestone_verification())
         self.assertFalse(subject._prepare_milestone_verification())
         self.assertEqual(len(self._verification_records(subject)), 1)
-        self.assertFalse(subject._milestone_final_verification_current())
-        self.assertIsNone(subject.state["failure"])
-
-        # The final slice requires its own green proof even after this exception.
-        self._complete_deep(
-            subject.state, 6, st._new_unit(st.UNIT_SLICE_IMPL, 6),
-            persist_admission=subject._save,
-        )
-        subject._save()
-        self.assertTrue(subject._prepare_milestone_verification())
-        final_unit = subject._milestone_verification_unit(
-            self._verification_records(subject)[-1]
-        )
-        self.assertIsNone(subject._periodic_checkpoint_context(final_unit))
-        self.assertFalse(subject._milestone_final_verification_current())
-        subject._prepare_complete_verification(final_unit)
-        _note, sealed, _context, result = self._run_checkpoint(
-            subject, final_unit, self._checkpoint_reply("passed")
-        )
-        self.assertIs(sealed, final_unit)
-        subject._consume_milestone_verification_result(final_unit, result)
         self.assertTrue(subject._milestone_final_verification_current())
+        self.assertIsNone(subject.state["failure"])
+        self.assertEqual(subject.runner.calls, [])
 
-    def test_periodic_gate_rejects_bytes_changed_after_not_verified(self):
+    def test_final_gate_rejects_bytes_changed_after_pass(self):
         subject, unit = self._live_checkpoint()
         subject.runner = base.runners.MockRunner([
-            base.step("suite_checkpoint", self._checkpoint_reply()),
+            base.step("suite_checkpoint", self._checkpoint_reply("passed")),
         ])
         subject._do_verify(unit)
         self.assertEqual(unit["status"], st.U_SEALED)
@@ -290,23 +262,22 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
         self.assertFalse(unit.get("gate_commit"))
 
     def test_final_at_multiple_of_five_cannot_defer_failed_suite(self):
-        subject, unit = self._live_checkpoint(total=5)
+        subject, unit = self._live_checkpoint()
         context = subject._milestone_verification_context(
             self._verification_records(subject)[-1]
         )
-        self.assertTrue(context["periodic"])
+        self.assertFalse(context["periodic"])
         self.assertTrue(context["final"])
-        self.assertIsNone(subject._periodic_checkpoint_context(unit))
         prepared = subject._routed_suite_checkpoint_prepare_call(
             unit, tasks.REVIEWED_COMPLETE_VERIFICATION, [base.VERIFY_CMD]
         )(None)
         with self.assertRaises(contracts.ContractError):
-            prepared.validate(self._checkpoint_reply())
+            prepared.validate(self._checkpoint_reply("not_verified"))
         self._run_checkpoint(subject, unit, self._checkpoint_reply("failed"))
         self.assertEqual(unit["status"], st.U_FIXING)
         self.assertFalse(subject._milestone_final_verification_current())
 
-    def test_periodic_mixed_failure_repair_requires_fresh_checkpoint(self):
+    def test_final_repair_reuses_certification_after_delta_and_family_reviews(self):
         subject, unit = self._live_checkpoint()
         self._defer_helper_failure(unit)
         failed = self._checkpoint_reply("failed")
@@ -323,7 +294,6 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
             base.step("delta_review", base.report("delta_review")),
             base.step("review_round", base.report("review_round")),
             base.step("review_round", base.report("review_round")),
-            base.step("suite_checkpoint", self._checkpoint_reply()),
         ])
         result = None
         for _ in range(12):
@@ -333,17 +303,15 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
             if result is not None:
                 break
         self.assertIsNotNone(result)
-        self.assertEqual(result["native_result"]["production_result"]["status"],
-                         "not_verified")
+        self.assertTrue(result["native_result"]["production_result"]["fixer_certified"])
         events = [e for e in subject.state["events"] if e["type"] == "verification"]
-        self.assertEqual([e["status"] for e in events], ["failed", "not_verified"])
-        self.assertFalse(any(e.get("fixer_certified") for e in events))
+        self.assertEqual([e["status"] for e in events], ["failed", "passed", "passed"])
+        self.assertTrue(events[1]["fixer_certified"])
+        self.assertEqual(events[2]["reused_from_seq"], events[1]["seq"])
         self.assertEqual(sum(kind == "suite_checkpoint" for _, kind, _ in
-                             subject.runner.calls), 2)
+                             subject.runner.calls), 1)
         fixer_prompt = next(prompt for _, kind, prompt in subject.runner.calls
                             if kind == "fix_findings")
-        self.assertNotIn("Return top-level `blocked` if you cannot leave the suite green",
-                         fixer_prompt)
         self.assertNotIn("\nDEFERRED DEBT", fixer_prompt)
         self.assertNotIn("\nADJUDICATED REJECTIONS", fixer_prompt)
         self.assertNotIn("claude-C1", fixer_prompt)
@@ -356,6 +324,7 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
         self.assertEqual(len(unit["seals"][-1]["reviews"]), 2)
         subject._consume_milestone_verification_result(unit, result)
         self.assertFalse(subject._prepare_milestone_verification())
+        self.assertTrue(subject._milestone_final_verification_current())
 
     def test_suite_fixer_invalid_adjudication_uses_existing_contract_correction(self):
         subject, unit = self._live_checkpoint()
@@ -436,33 +405,6 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
         self.assertIn("claude-C1", values["deferred_debt"])
         self.assertIn("prior-review/prior-F1", values["adjudicated_rejections"])
 
-    def test_periodic_rejected_failure_cannot_repeat_past_existing_repair_cap(self):
-        subject, unit = self._live_checkpoint()
-        unit["reviewed_policy"]["max_fix_loops"] = 1
-        self._run_checkpoint(subject, unit, self._checkpoint_reply("failed"))
-        queued = unit["fix_queue"][0]
-        subject.runner.script.extend([
-            base.step("fix_findings", base.fix_ok([
-                base.triaged(queued["id"], "rejected", queued["summary"], severity="P1")
-            ])),
-            base.step("delta_review", base.report("delta_review")),
-            base.step("review_round", base.report("review_round")),
-            base.step("review_round", base.report("review_round")),
-            base.step("suite_checkpoint", self._checkpoint_reply("failed")),
-        ])
-        # Recording a rejection can itself update the adjudication artifact.
-        for _ in range(8):
-            subject.reviewed_work.execute(subject.reviewed_work.next_action(unit))
-            if unit["status"] == st.U_PRE_SEAL_VERIFY:
-                break
-        self.assertEqual(unit["status"], st.U_PRE_SEAL_VERIFY)
-        self.assertEqual(unit["verify_fix_attempts"]["pre_seal"], 1)
-        with self.assertRaisesRegex(drv.StopStep, "periodic suite repair cap"):
-            subject.reviewed_work.execute(subject.reviewed_work.next_action(unit))
-        self.assertIsNotNone(subject.state["failure"])
-        self.assertIsNone(subject.reviewed_work.result(unit))
-        self.assertFalse(any(e.get("fixer_certified") for e in subject.state["events"]))
-
     def _mark_verification_success(self, subject):
         record = self._verification_records(subject)[-1]
         unit = subject._milestone_verification_unit(record)
@@ -497,27 +439,227 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
         subject._save()
         return record
 
-    def test_five_completed_deep_tasks_admit_one_sibling_before_slice_six(self):
-        subject = self._fixture()
-        self.assertTrue(subject._prepare_milestone_verification())
-        records = self._verification_records(subject)
-        self.assertEqual(len(records), 1)
-        self.assertNotIn("parent", records[0])
-        self.assertEqual(
-            records[0]["order"]["configuration"]["task_kind"],
-            tasks.REVIEWED_COMPLETE_VERIFICATION,
+    def test_only_final_slice_admits_one_verification_sibling(self):
+        for total in (5, 6, 10, 19):
+            with self.subTest(total=total):
+                self.path = os.path.join(self.workspace, ".git", str(total), "state.json")
+                subject = self._fixture(total=total, completed=0)
+                state = subject.state
+                for slice_id in range(1, total + 1):
+                    self.assertFalse(subject._prepare_milestone_verification())
+                    self.assertEqual(self._verification_records(subject), [])
+                    note = st.current_unit(state)
+                    self.assertEqual(
+                        st.unit_identity(note), (st.UNIT_SLICE_DOC, slice_id, None)
+                    )
+                    note.update({"status": st.U_SEALED, "artifact": "slice.md"})
+                    unit = st.ensure_due_unit(state)
+                    self._complete_deep(
+                        state, slice_id, unit, existing=True,
+                        persist_admission=subject._save,
+                    )
+                    subject._advance_milestone_after_gate(unit)
+
+                records = self._verification_records(subject)
+                self.assertEqual(len(records), 1)
+                self.assertNotIn("parent", records[0])
+                self.assertEqual(
+                    records[0]["order"]["configuration"]["task_kind"],
+                    tasks.REVIEWED_COMPLETE_VERIFICATION,
+                )
+                context = subject._milestone_verification_context(records[0])
+                self.assertEqual(context["completed_slice_ids"], list(range(1, total + 1)))
+                self.assertTrue(context["final"])
+                self.assertFalse(context["periodic"])
+                self.assertEqual(
+                    st.current_unit(state)["kind"], st.UNIT_MILESTONE_VERIFICATION
+                )
+                self.assertFalse(subject._prepare_milestone_verification())
+                self.assertEqual(len(self._verification_records(subject)), 1)
+
+    def _historical_periodic_checkpoint(self):
+        """Persist the former five-of-nineteen sibling without using today's scheduler."""
+        subject = self._fixture(total=19, completed=5)
+        state = subject.state
+        parents = [
+            task["id"] for task in state["tasks"]
+            if task["order"]["task_executor"] == "deep_task"
+        ]
+        unit = st._new_unit(st.UNIT_MILESTONE_VERIFICATION, None, part="1")
+        kind = tasks.REVIEWED_COMPLETE_VERIFICATION
+        configuration = tasks.resolve_reviewed_task_configuration(
+            {"task_kind": kind}, self.config
         )
-        self.assertEqual(st.current_unit(subject.state)["kind"],
-                         st.UNIT_MILESTONE_VERIFICATION)
+        order = self._order("reviewed_task", configuration)
+        order["request"]["context"] = {
+            "unit": st.unit_key(unit),
+            "milestone_verification": {
+                "completed_deep_task_ids": parents,
+                "completed_slice_ids": list(range(1, 6)),
+                "periodic": True,
+                "final": False,
+            },
+        }
+        record = tasks.admit_task(state, order, {}, self.workspace)
+        unit.update({
+            "reviewed_task_id": record["id"],
+            "reviewed_task_kind": kind,
+            "reviewed_policy": {
+                k: v for k, v in configuration.items() if k != "task_kind"
+            },
+            "status": st.U_ROUNDS,
+        })
+        state["units"].append(unit)
+        st.append_event(
+            state, "milestone_verification_admitted", unit=st.unit_key(unit),
+            task_id=record["id"], completed_slice_ids=[1, 2, 3, 4, 5],
+            periodic=True, final=False,
+        )
+        subject._save()
+        return subject, unit
+
+    def test_in_progress_periodic_review_is_superseded_before_slice_six(self):
+        subject, unit = self._historical_periodic_checkpoint()
+        st.append_event(
+            subject.state, "verification", unit=st.unit_key(unit),
+            status="failed", ok=False, stable=True, commands=[base.VERIFY_CMD],
+        )
+        st.record_round(
+            subject.state, unit, "codex", "review_round", base.report("review_round")
+        )
+        subject._save()
+        old = copy.deepcopy(subject.state)
+        self.assertEqual(st.unit_key(st.current_unit(old)), "milestone_verification-1")
+
+        subject = drv.Driver(self.path, runner=base.runners.MockRunner([]))
+        self.assertTrue(subject._prepare_milestone_verification())
         self.assertFalse(subject._prepare_milestone_verification())
-        self.assertEqual(len(self._verification_records(subject)), 1)
-        self.assertFalse(any(
-            record["order"]["task_executor"] == "deep_task"
-            and record["order"]["request"]["context"].get(
-                "milestone_slice_id"
-            ) == 6
-            for record in tasks.task_records(subject.state)
-        ))
+        self.assertEqual(st.unit_key(st.current_unit(subject.state)), "slice_doc-06")
+        self.assertEqual(subject.runner.calls, [])
+        subject = drv.Driver(self.path, runner=base.runners.MockRunner([]))
+        self.assertFalse(subject._prepare_milestone_verification())
+        self.assertIsNone(subject.state["failure"])
+        self.assertEqual(subject.state["events"][:len(old["events"])], old["events"])
+        record, = self._verification_records(subject)
+        self.assertEqual(record["order"], old["tasks"][-1]["order"])
+        self.assertEqual(record["result"]["status"], "failure")
+        self.assertIn("superseded", record["result"]["reason"])
+        self.assertIsNone(record["result"]["native_result"])
+        retired = subject._milestone_verification_unit(record)
+        self.assertEqual(retired["status"], st.U_FAILED)
+        self.assertEqual(retired["failed_from"], st.U_ROUNDS)
+        self.assertEqual(retired["rounds"], unit["rounds"])
+        self.assertFalse(subject._milestone_final_verification_current())
+        self.assertEqual([event["status"] for event in subject.state["events"]
+                          if event["type"] == "verification"], ["failed"])
+        self.assertEqual(st.unit_key(st.current_unit(subject.state)), "slice_doc-06")
+        self.assertEqual(subject.runner.calls, [])
+
+    def test_interrupted_intermediate_repair_finishes_its_delta_before_retirement(self):
+        document = _document(range(1, 20))
+        base.write_file("skeleton.md", document)(self.workspace)
+        base.write_file(".gitignore", "\n".join(gitops.ignore_lines()) + "\n")(self.workspace)
+        self._git("add", "-A")
+        self._git("commit", "-qm", "verification authority")
+        subject, unit = self._historical_periodic_checkpoint()
+        subject.state["milestone"]["slices"] = canonical_plan.validate_canonical_plan(
+            document
+        )["projection"]
+        self._git("commit", "--allow-empty", "-qm", "wip: milestone_verification-1")
+        finding = base.finding("regression", "Repair the reported regression", severity="P1")
+        st.enter_fix_episode(
+            subject.state, unit, [finding], "suite_checkpoint", "codex",
+            "suite-checkpoint:1", st.U_PRE_SEAL_VERIFY,
+        )
+        unit["fix_source"]["suite_repair"] = {
+            "commands": [base.VERIFY_CMD], "cadence": "complete_verification",
+        }
+        unit["killed_fix_notice"] = True
+        subject._save()
+        subject.runner.script.extend([
+            base.step("fix_findings", base.fix_ok([
+                base.triaged("regression", "fixed", finding["summary"], severity="P1")
+            ], files_changed=["app.txt"]),
+                side_effect=base.write_file("app.txt", "repaired\n")),
+            base.step("delta_review", base.report("delta_review")),
+        ])
+
+        self.assertEqual(subject.step()[0].type, drv.A_FIX)
+        self.assertEqual(subject.step()[0].type, drv.A_DELTA_REVIEW)
+        self.assertTrue(subject._prepare_milestone_verification())
+        self.assertEqual(self._git("show", "HEAD:app.txt"), "repaired")
+        self.assertEqual(st.unit_key(st.current_unit(subject.state)), "slice_doc-06")
+        self.assertFalse(any(e.get("fixer_certified") for e in subject.state["events"]))
+        self.assertNotIn("\nFULL-SUITE REPAIR\n", subject.runner.calls[0][2])
+
+    def test_resuming_slice_six_does_not_restore_a_retired_periodic_review(self):
+        subject, _unit = self._historical_periodic_checkpoint()
+        self.assertTrue(subject._prepare_milestone_verification())
+        retired, = self._verification_records(subject)
+        self.assertEqual(retired["result"]["status"], "failure")
+        self.assertIn("superseded", retired["result"]["reason"])
+
+        note = st.current_unit(subject.state)
+        self.assertEqual(st.unit_key(note), "slice_doc-06")
+        note.update({"status": st.U_SEALED, "artifact": "slice.md"})
+        implementation = st.ensure_due_unit(subject.state)
+        implementation["status"] = st.U_ROUNDS
+        st.fail_run(
+            subject.state, "review interrupted", unit=implementation, type_="timeout"
+        )
+        subject._save()
+
+        self.assertEqual(self._resume_with_commands([]), 0)
+
+        subject = drv.Driver(self.path, runner=base.runners.MockRunner([]))
+        resumed = next(event for event in reversed(subject.state["events"])
+                       if event["type"] == "resumed")
+        self.assertEqual(resumed["restored"], {"slice_impl-06": st.U_ROUNDS})
+        self.assertFalse(subject._prepare_milestone_verification())
+        self.assertEqual(self._verification_records(subject), [retired])
+        self.assertEqual(subject._milestone_verification_unit(retired)["status"], st.U_FAILED)
+        self.assertEqual(st.unit_key(st.current_unit(subject.state)), "slice_impl-06")
+        self.assertEqual(subject.runner.calls, [])
+
+    def test_resume_after_old_periodic_failure_continues_without_replacement(self):
+        subject, unit = self._historical_periodic_checkpoint()
+        st.fail_run(
+            subject.state, "periodic suite blocked", unit=unit, type_="suite_checkpoint"
+        )
+        self.assertTrue(subject._prepare_milestone_verification())
+        failed, = self._verification_records(subject)
+        self.assertEqual(failed["result"]["status"], "failure")
+
+        before = self._saved_state_bytes()
+        self.assertEqual(self._resume_with_commands(["python3 tests/replacement.py"]), 2)
+        self.assertEqual(self._saved_state_bytes(), before)
+        self.assertEqual(self._resume_with_commands([]), 0)
+
+        subject = drv.Driver(self.path, runner=base.runners.MockRunner([]))
+        self.assertIsNone(subject.state["failure"])
+        self.assertEqual(subject.state["milestone"]["status"], st.M_OPEN)
+        self.assertEqual(subject.config["verification"], [base.VERIFY_CMD])
+        self.assertFalse(subject._prepare_milestone_verification())
+        self.assertEqual(self._verification_records(subject), [failed])
+        self.assertEqual(subject._milestone_verification_unit(failed)["status"], st.U_FAILED)
+        self.assertEqual(st.unit_key(st.current_unit(subject.state)), "slice_doc-06")
+        self.assertEqual(subject.runner.calls, [])
+
+    def test_shortened_plan_cannot_promote_a_previous_periodic_pass_to_final(self):
+        subject, _unit = self._historical_periodic_checkpoint()
+        self._mark_verification_success(subject)
+        old, = self._verification_records(subject)
+        self.assertEqual(old["result"]["status"], "success")
+        subject.state["milestone"]["slices"] = subject.state["milestone"]["slices"][:5]
+        self.assertFalse(subject._milestone_final_verification_current())
+        self.assertTrue(subject._prepare_milestone_verification())
+        retained, fresh = self._verification_records(subject)
+        self.assertEqual(retained, old)
+        self.assertTrue(subject._milestone_verification_context(fresh)["final"])
+        self.assertIsNone(fresh["result"])
+        self.assertFalse(subject._milestone_final_verification_current())
+        self._mark_verification_success(subject)
+        self.assertTrue(subject._milestone_final_verification_current())
 
     def test_parts_count_once_and_explicit_resume_admits_fresh_verification(self):
         subject = self._fixture(split=4)
@@ -565,7 +707,7 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
     def _failed_checkpoint_for_command_override(self, terminal=True):
         old_command = "python3 tests/run_tests.py all --report .test-reports/all.json"
         self.config["verification"] = [old_command]
-        subject, unit = self._live_checkpoint(total=5, completed=5)
+        subject, unit = self._live_checkpoint()
         reply = self._checkpoint_reply("failed")
         reply["commands"] = [old_command]
         reply["results"][0]["command"] = old_command
@@ -649,7 +791,7 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
         self.assertEqual(self._saved_state_bytes(), before)
 
     def test_resume_command_override_refuses_ordinary_failure(self):
-        subject = self._fixture()
+        subject = self._fixture(total=6)
         unit = st._new_unit(st.UNIT_SLICE_IMPL, 6)
         unit["status"] = st.U_FIXING
         subject.state["units"].append(unit)
@@ -699,7 +841,8 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
                     len(self._verification_records(subject)), attempt
                 )
 
-                st.resume_run(subject.state)
+                restored = st.resume_run(subject.state)
+                self.assertEqual(restored, {st.unit_key(unit): st.U_PRE_SEAL_VERIFY})
                 subject._save()
                 subject = drv.Driver(
                     self.path, runner=base.runners.MockRunner([])
@@ -788,7 +931,6 @@ class MilestoneVerificationCadenceTest(unittest.TestCase):
         self.assertEqual(
             activated._in_slice_verification_cadence(unit), "milestone_final"
         )
-        self.assertEqual(drv.FULL_VERIFICATION_SLICE_INTERVAL, 4)
 
 
 if __name__ == "__main__":

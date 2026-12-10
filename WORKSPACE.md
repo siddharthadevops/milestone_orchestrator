@@ -21,6 +21,10 @@ the next. A slice is *the smallest reviewable, approvable, and closeable
 delivery unit — one clear intent, one reviewable surface, no unrelated
 scope.*
 
+During a slice, workers use focused checks for the behavior they change or
+review. The driver schedules the full repository suite only at milestone
+completion. A failing suite must be resolved before the milestone can close.
+
 **Sizing, so scope lands right.** A slice aims to stay **under about 500
 changed lines** where practical (generated, lockfile, and mechanical
 changes do not count; a slice that must exceed it records the reason in its

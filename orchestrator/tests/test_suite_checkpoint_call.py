@@ -11,6 +11,7 @@ from unittest import mock
 from orchestrator import canonical_plan, driver, gitops, judgment_calls, runners
 from orchestrator import staffing
 from orchestrator import state as st
+from orchestrator.tests import test_driver_mock as base
 
 
 def _slice(slice_id):
@@ -71,7 +72,7 @@ class SuiteCheckpointCallTest(unittest.TestCase):
             values={
                 "kind": "suite_checkpoint",
                 "workspace": self.workspace,
-                "checkpoint_reason": "four_slice_checkpoint",
+                "checkpoint_reason": "milestone_final",
             },
             amendments=[],
             configured_suite_commands=[self.command],
@@ -185,9 +186,6 @@ class SuiteCheckpointCallTest(unittest.TestCase):
             subject, "_review_evidence_fingerprint", return_value="reviewed"
         ), mock.patch.object(
             subject, "_seal_reviews", return_value=["review-1"]
-        ), mock.patch.object(
-            subject, "_full_verification_cadence",
-            return_value="four_slice_checkpoint",
         ), mock.patch.object(
             subject, "_complete_seal_from_reviews", return_value="sealed"
         ) as seal:
@@ -455,14 +453,12 @@ class SuiteCheckpointCallTest(unittest.TestCase):
             and candidate.get("plan_changed") is True
             for candidate in subject.state["events"]
         ))
+        self.assertIsNone(
+            subject._in_slice_verification_cadence(st.current_unit(subject.state))
+        )
         self.assertEqual(
-            subject._invalidated_suite_checkpoint_cadence(
-                next(
-                    unit for unit in subject.state["units"]
-                    if st.unit_key(unit) == "slice_impl-01"
-                )
-            ),
-            "four_slice_checkpoint",
+            subject._in_slice_verification_cadence(st._new_unit(st.UNIT_SLICE_IMPL, 2)),
+            "milestone_final",
         )
         self.assertNotEqual(self._git("rev-parse", "HEAD"), self.head)
         self.assertEqual(
@@ -470,37 +466,67 @@ class SuiteCheckpointCallTest(unittest.TestCase):
             self._git("rev-parse", "HEAD"),
         )
 
-    def test_durable_rerun_obligation_survives_a_rebuilt_source_unit(self):
+    def test_historical_rerun_obligation_waits_for_the_current_plan_end(self):
         subject = self._subject(self._response())
-        source = next(
-            unit for unit in subject.state["units"]
-            if st.unit_key(unit) == "slice_impl-01"
-        )
+        source = st.current_unit(subject.state)
         st.append_event(
             subject.state,
             "suite_checkpoint_rerun_required",
             unit=st.unit_key(source),
-            cadence="milestone_final",
+            cadence="four_slice_checkpoint",
         )
-        rebuilt = st._new_unit(st.UNIT_SLICE_IMPL, 2)
-        rebuilt["status"] = st.U_PRE_SEAL_VERIFY
+        subject.state["milestone"]["slices"] = canonical_plan.validate_canonical_plan(
+            _document((1, 2, 3))
+        )["projection"]
 
+        self.assertIsNone(subject._in_slice_verification_cadence(source))
+        self.assertIsNone(
+            subject._in_slice_verification_cadence(st._new_unit(st.UNIT_SLICE_IMPL, 2))
+        )
         self.assertEqual(
-            subject._invalidated_suite_checkpoint_cadence(rebuilt),
+            subject._in_slice_verification_cadence(st._new_unit(st.UNIT_SLICE_IMPL, 3)),
             "milestone_final",
         )
-        st.append_event(
-            subject.state,
-            "verification",
-            unit=st.unit_key(rebuilt),
-            status="passed",
-            cadence="milestone_final",
-            ok=True,
-            stable=True,
+
+    def test_in_flight_legacy_checkpoint_fixer_only_runs_focused_checks(self):
+        checkpoint = base.suite_checkpoint_step(self.command, "failed")
+        subject = self._subject(checkpoint["response"])
+        subject.state["milestone"]["slices"] = canonical_plan.validate_canonical_plan(
+            _document((1, 2))
+        )["projection"]
+        # Queue the same failure an earlier driver left on an intermediate slice.
+        with mock.patch.object(
+            subject, "_in_slice_verification_cadence",
+            return_value="four_slice_checkpoint",
+        ):
+            self._verify(subject)
+        unit = st.current_unit(subject.state)
+        finding = unit["fix_queue"][0]
+        original = copy.deepcopy(finding)
+        subject.runner.script.append(base.step(
+            "fix_findings",
+            base.fix_ok([
+                base.triaged(finding["id"], "fixed", finding["summary"], severity="P1")
+            ], files_changed=["app.txt"]),
+            side_effect=base.write_file("app.txt", "repaired\n"),
+        ))
+        subject._do_fix(unit)
+
+        self.assertEqual(unit["status"], st.U_DELTA_REVIEW)
+        self.assertEqual(finding, original)
+        self.assertEqual(
+            [kind for _, kind, _ in subject.runner.calls],
+            ["suite_checkpoint", "fix_findings"],
         )
-        self.assertIsNone(
-            subject._invalidated_suite_checkpoint_cadence(rebuilt)
-        )
+        prompt = subject.runner.calls[-1][2]
+        self.assertIn("The complete suite reported one failure.", prompt)
+        self.assertIn("focused checks", prompt)
+        self.assertNotIn("This fix episode owns the failed", prompt)
+        self.assertNotIn("then certifies the complete suite", prompt)
+        self.assertNotIn("is triaged and the complete suite passes", prompt)
+        self.assertFalse(any(
+            event.get("fixer_certified") for event in subject.state["events"]
+        ))
 
     def test_reconciliation_stop_records_rerun_before_reply_adoption(self):
         def replace_started_plan(_workspace):
@@ -514,9 +540,6 @@ class SuiteCheckpointCallTest(unittest.TestCase):
             subject, "_review_evidence_fingerprint", return_value="reviewed"
         ), mock.patch.object(
             subject, "_seal_reviews", return_value=["review-1"]
-        ), mock.patch.object(
-            subject, "_full_verification_cadence",
-            return_value="milestone_final",
         ):
             with self.assertRaises(driver.PlanReconciliationOpened):
                 subject._do_verify()
@@ -626,9 +649,10 @@ class SuiteCheckpointCallTest(unittest.TestCase):
                 _document((1, 2))
             )["projection"][1]
         )
+        self.assertIsNone(subject._in_slice_verification_cadence(unit))
         self.assertEqual(
-            subject._invalidated_suite_checkpoint_cadence(unit),
-            "four_slice_checkpoint",
+            subject._in_slice_verification_cadence(st._new_unit(st.UNIT_SLICE_IMPL, 2)),
+            "milestone_final",
         )
 
 

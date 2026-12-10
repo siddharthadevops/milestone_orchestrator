@@ -18,9 +18,9 @@ those rules is enforced here structurally.
 | Rule (canon) | Enforcement point |
 |---|---|
 | History is never rewritten | `state.save()` refuses non-append-only diffs (`HistoryRewriteError`) |
-| Phase gates (docs: draft -> rounds -> seal; implementation: implement -> rounds -> scheduled verify when due -> seal) | `state.transition_unit()` raises `IllegalTransition` |
+| Phase gates (draft or implement → review rounds → seal) | `state.transition_unit()` raises `IllegalTransition` |
 | Family order; changed candidate bytes restart review at the first family | review-cycle freshness is reset whenever an accepted fix changes the candidate |
-| Seal is a deterministic result, not another review | every family must be clean or debt-clean on the same current bytes; scheduled verification must pass or record an authorized periodic `NOT VERIFIED`; final verification must pass |
+| Deterministic seal | every family must be clean or debt-clean on the same current bytes. Milestone closure also requires successful final verification. |
 | Whoever detects never fixes: ALL reviews are report-only | `contracts.REPORT_KINDS` forbid dispositions and file changes; the report-only contract is carried by prompt and envelope, not re-verified by snapshot (see Review/fix separation) |
 | A rejected finding requires a concrete fixer validity account, never another LLM call | `contracts.validate_fix_finding()` plus the routed fixer prompt |
 | Eligible delta-review findings receive the same driver-owned classification as full-review findings | `_partition_defer_candidates()` partitions debt from fixer work before either review kind queues findings |
@@ -161,35 +161,29 @@ who can see the project gets them; Configure and Admin users stay
 administrative). "New milestone" preselects that project and takes a goal
 text **or a work-description doc path** (its content
 becomes the goal, snapshotted at launch), an optional verification command,
-and an optional advanced config JSON merged over defaults. Verification
-is zero-config by default. After every five completed logical implementation
-slices and at milestone completion, current runs admit a sibling
-`complete_verification` task that dispatches a routed `suite_checkpoint` LLM
-call. Legacy runs retain their every-four-slice cadence and strict passing
-requirement. Explicit config `verification` supplies the exact
-ordered commands; otherwise the checkpoint agent inspects repository authority
-for the complete suite and may report `no_suite`. The driver executes no shell
-suite and implementers report no suite command. The checkpoint runs each command
-at most once and accepts normal suite changes, including formatting, dependency
-locks, generated sources, and test snapshots in tracked files. The worker does
-not make ad hoc repairs, stage, or commit. A failed checkpoint assigns its
-preserved failure account to a dedicated fixer. At a final or legacy strict
-checkpoint, that fixer's `status: ok` certifies the final workspace bytes; the
-driver reuses the certification on those exact bytes. At a current periodic
-checkpoint, the fixer repairs only actionable, nonpermitted defects using
-focused checks, then the usual reviews and a fresh checkpoint establish the
-suite outcome.
-At a current periodic checkpoint only, `not_verified` may record existing
-failures explicitly authorized by the governing skeleton or a current amendment
-and owned by a pending downstream slice. Each failed command retains its
-authorization, owner slice, and evidence; uncovered failures still block. This
-outcome permits progress on
-unchanged bytes but does not certify a passing suite. The panel and generated
-ledgers retain **NOT VERIFIED**, and milestone closure still requires a passing
-full suite. The final checkpoint cannot defer failures.
-Resuming a milestone with a failed checkpoint creates a fresh verification
-attempt and retains the previous attempt's result in its history.
-If a terminal failed milestone verification selected the wrong suite, stop the
+and an optional advanced config JSON merged over defaults.
+
+**The full suite runs only at milestone completion.** During each slice,
+implementers and ordinary fixers run focused checks on the affected behavior.
+Reviewers use focused checks to verify concrete claims. Splitting a slice
+into parts or finishing a group of slices never triggers a full suite.
+
+In current runs, after all logical slices finish, the driver admits a sibling
+`complete_verification` task and dispatches a `suite_checkpoint` worker.
+Explicit config `verification` supplies the exact ordered commands. By default
+the worker discovers the repository's complete suite and may report `no_suite`
+only if the repository has none. The worker runs each command at most once per
+attempt and accepts normal suite changes, including formatting, dependency
+locks, generated sources, and test snapshots in tracked files. It does not
+make ad hoc repairs, stage, or commit. The driver records the results.
+Failures cannot be deferred at closure.
+
+When continuing an older run, the driver retires an unfinished intermediate
+verification and preserves its history without recording a pass. Terminal
+failures still require Resume. Resuming a failed final verification task
+creates a fresh attempt and retains the prior result.
+
+If the final verification failed after selecting the wrong suite, stop the
 run and supply the replacement plan explicitly when resuming:
 
 ```sh
@@ -201,17 +195,13 @@ Repeat `--verification-command` for additional ordered commands, then use the
 panel's Start or the normal `run` command. The operation takes the driver state
 lock and records the configuration change and resume together. The next attempt
 uses exactly that plan; prior failed results and repair commands stay unchanged.
-This override requires a terminal failed milestone-verification task. It neither
+This override requires a terminal failure of the final verification task. It neither
 retargets an in-flight fixer nor turns existing test reports into passing evidence.
 An amendment can explain the scope, but does not itself replace retained commands.
-Documentation does not run the full suite, and split implementation parts
-(`a`...`z`) still count as one logical slice. Focused checks remain the
-implementer's and fixer's ordinary feedback while bytes change; there are no
-full-suite runs between review/fix cycles. Each scheduled checkpoint lands in
-the ledger. Panel launches
-enable `git.enabled` by default — the full gate/amend/delta-review
-discipline described above; pass `{"git": {"enabled": false}}` in the
-advanced config for a deliberate pure-state run.
+
+Panel launches enable `git.enabled` by default for gate commits, amendments
+and delta reviews. Pass `{"git": {"enabled": false}}` in the advanced config
+for a deliberate pure-state run.
 
 Git-enabled implementation calls also keep reviews bounded. Implementers aim
 to close coherent sequential units below approximately 750 reviewable changed
@@ -761,13 +751,11 @@ Implementation runs:
       -> claude review rounds (REPORT-ONLY) until a clean round
       -> deterministic seal: every configured family is clean or debt-clean
          on these same bytes; the wip commit becomes the GATE COMMIT
-      -> after every five logical slices and at milestone completion, admit
-         a sibling complete_verification task; split parts count once
-      -> that task requires a passing suite or an authorized periodic
-         NOT VERIFIED; final verification must pass.
+      -> continue with the next part or slice until all are complete
+      -> run complete_verification before closing the milestone
 
-Legacy runs retain their every-four-slice checkpoint inside the implementation
-unit before its seal. Those checkpoints remain strict: verification must pass.
+Legacy runs perform the same final check inside the last implementation
+unit before its seal. Earlier slices use focused checks in both layouts.
 
 If an accepted fix changes candidate bytes, all earlier whole-artifact
 approvals become stale and review restarts at the first family. Implementers,
@@ -818,8 +806,7 @@ state; dirty reviews queue their findings for the FIX LOOP:
       -> findings? -> back to the FIXER (same episode, capped by
          max_fix_loops)
       -> green -> AMEND into the unit's wip commit -> restart whole-artifact
-         review at the first family; full verification waits for its scheduled
-         checkpoint
+         review at the first family
 
 Full and delta reviews use the same configurable classification floors.
 `doc_reclassify_from` and `impl_reclassify_from` accept `disabled`, `P3`,
@@ -831,7 +818,7 @@ debt versus fixing. Deferred findings remain in the run's append-only debt
 history and unresolved debt stays available for operator review after closure;
 it does not block milestone completion.
 
-A failing scheduled suite opens a dedicated fixer episode through the preserved
+A failing final suite opens a dedicated fixer episode through the preserved
 synthetic P1. The fixer receives the goal, reviewed design, project context,
 amendments, proportionality rules, command plan, and exact preserved failure
 account. It judges this fresh evidence directly, without deferred-debt or
@@ -839,15 +826,12 @@ adjudicated-rejection lists; `rejected_adjudicated` is forbidden for the whole
 suite repair episode. A design contradiction uses the existing `need_rethink`
 route. Ordinary fixers retain their settled context, with adjudication references
 checked against the real registry inside the call contract, never against debt.
-For a current periodic checkpoint it fixes only actionable,
-nonpermitted defects, uses focused checks, and leaves explicitly authorized
-downstream failures to their pending slices. Its `ok` does not certify the suite:
-after the usual reviews, a fresh checkpoint establishes `passed` or
-`not_verified`. Final and legacy strict checkpoints retain full-suite fixer
-mode: `ok` requires green final workspace bytes, and `blocked` stops the run.
-That success is bound to the exact bytes and commands. Changed bytes still take
-the normal delta and full-review path, but unchanged review calls do not rerun
-the suite; any later edit or command change invalidates the success automatically.
+
+The final suite fixer runs the complete command plan after any repairs.
+If the fixer cannot leave the suite green, `blocked` stops the run. Its `ok`
+certifies a passing suite on the exact workspace bytes and commands. Repairs
+still go through delta and full review. The driver reuses that result until
+the workspace bytes or commands change.
 
 For a fix episode born from a review round, the pending diff is checkpointed
 after the fifth fix instead of launching another delta review. No synthetic
@@ -1008,12 +992,8 @@ Tiers:
   walk. The deliberate residual, unchanged from what the workspace repo has
   always done for its own ignored regions: content inside an already-ignored
   region is not covered, and such files can never reach a diff, a commit or a
-  seal. Reviewers are told NOT to run the full
-  suite — current runs schedule a sibling verification task after every five
-  logical implementation slices and at milestone completion. Legacy runs retain
-  their strict every-four-slice cadence. After a periodic failure the fixer
-  repairs actionable defects before a fresh checkpoint; final and legacy strict
-  fixers own full-suite convergence. Add tool-specific cache
+  seal. Reviewers run only focused checks. The full suite belongs to final
+  verification and its dedicated repair path. Add tool-specific cache
   directory names (or fnmatch patterns) via the `snapshot_exclude_dirs`
   config list. Cache FILES written at the workspace root (e.g. coverage's
   `.coverage`) are not excludable; point such tools elsewhere (e.g.

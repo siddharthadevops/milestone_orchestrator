@@ -166,7 +166,7 @@ class TaskConformanceTest(unittest.TestCase):
             ),
             (
                 cadence_cases.MilestoneVerificationCadenceTest,
-                "test_five_completed_deep_tasks_admit_one_sibling_before_slice_six",
+                "test_only_final_slice_admits_one_verification_sibling",
             ),
         )
 

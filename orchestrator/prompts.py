@@ -642,8 +642,8 @@ DELTA_COVERAGE_LINE = (
     "  (statuses, acceptance criteria) stay consistent.\n"
     "- Run commands only when the changed lines themselves warrant it\n"
     "  (e.g. one focused test on the changed behavior). Never run the\n"
-    "  full verification suite here — the driver runs it at scheduled\n"
-    "  checkpoints after whole-artifact reviews are clean.\n"
+    "  full verification suite here. The driver schedules it only at\n"
+    "  milestone completion.\n"
 )
 
 # The canon requires this exact sentence for full review rounds
@@ -1580,8 +1580,8 @@ def build_implement(family, workspace, goal, slice_info, note_path,
         + _project_context_block(project_context)
         + "Implement the scope, including its tests. Run focused checks on\n"
         "what you touch while working, but do NOT run the repo's full\n"
-        "test suite at the end. After reviews are clean, the driver runs it\n"
-        "after every fourth completed logical slice and at milestone end.\n"
+        "test suite at the end. The driver schedules the full suite only\n"
+        "at milestone completion, after all slices have been reviewed.\n"
         + IMPLEMENTATION_SIZE_GUIDANCE
         + REUSE_GATE_BLOCK
         + (REUSE_GATE_REFORM_ADDENDUM if gap_enabled else "")
@@ -1644,9 +1644,8 @@ def build_brainstorming_production(
     elif kind == contracts.KIND_IMPLEMENT:
         task = (
             "Implement slice %d (%s) against its current reviewed note at %s, "
-            "including focused tests. Run focused checks, but do not run the "
-            "repository's full suite; ordinary milestone review and scheduled "
-            "verification own that boundary.\n"
+            "including focused tests. Run focused checks. Leave the full "
+            "repository suite to final milestone verification.\n"
             % (slice_info["id"], slice_info["title"], governing_path)
         )
         scope = _implementation_scope_block(implementation_scope)

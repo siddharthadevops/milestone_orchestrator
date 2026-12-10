@@ -450,6 +450,61 @@ class ReconciliationCallTest(unittest.TestCase):
         self.assertEqual(result["final_account"]["invalidated_units"], [])
         self.assertEqual(result["final_account"]["invalidated_revisions"], [])
 
+    def test_shrinking_to_sealed_prefix_requires_one_final_verification_on_restart(self):
+        subject = driver.Driver(
+            self.state_path,
+            model_profiles_home=self.model_home.name,
+            runner=runners.MockRunner([{
+                "expect_kind": "merge_repair",
+                "side_effect": self._repair_from_boundary(ids=(1,)),
+                "response": self._response(),
+            }]),
+        )
+        # Use the original flat ledger layout alongside docs/skeleton.md.
+        subject.state["docs_dir"] = os.path.dirname(self.path)
+        subject._save()
+        action, _note = subject.step()
+        self.assertEqual(action.type, driver.A_RECONCILIATION)
+        self.assertIsNone(subject.state["failure"])
+        self.assertNotEqual(subject.state["milestone"]["status"], st.M_CLOSED)
+
+        command = "python3 -m unittest discover"
+        restart = driver.Driver(
+            self.state_path,
+            model_profiles_home=self.model_home.name,
+            runner=runners.MockRunner([{
+                "expect_kind": "suite_checkpoint",
+                "response": prompt_response({
+                    "kind": "suite_checkpoint",
+                    "status": "passed",
+                    "commands": [command],
+                    "authority": {
+                        "source": "repository",
+                        "evidence": [{"path": self.path, "basis": "Full suite."}],
+                    },
+                    "results": [{
+                        "command": command, "exit_code": 0, "evidence": "Passed.",
+                    }],
+                }),
+            }]),
+        )
+        self.assertFalse(restart._maybe_close_milestone())
+        self.assertEqual(restart.run(max_steps=6), 0)
+        self.assertEqual(
+            [kind for _, kind, _ in restart.runner.calls], ["suite_checkpoint"]
+        )
+        records = restart._milestone_verification_records()
+        self.assertEqual(len(records), 1)
+        self.assertIsNone(records[0].get("parent"))
+        self.assertEqual(records[0]["result"]["status"], "success")
+        context = restart._milestone_verification_context(records[0])
+        self.assertTrue(context["final"])
+        self.assertEqual(context["completed_slice_ids"], [1])
+        self.assertEqual(restart.state["milestone"]["status"], st.M_CLOSED)
+        self.assertEqual(
+            restart._unit_by_key("slice_impl-01")["gate_commit"], self.slice_1_gate[:12]
+        )
+
     def test_later_reconciliation_does_not_resurrect_old_checkpoint(self):
         subject = driver.Driver(
             self.state_path,
