@@ -128,10 +128,8 @@ DEFAULT_CONFIG = {
     # Git is the sole meter.  Markdown/text and runtime bookkeeping are
     # excluded by gitops.reviewable_line_count().
     "implementation_size_control": {
-        # Tightened from 1000/1500 (operator, 2026-08-20): parts were
-        # landing at 1000+ reviewable lines every time — workers ride to
-        # the boundary, so the boundary IS the slice size. 500 matches the
-        # WORKSPACE.md sizing guidance; 750 is the containment wall.
+        # These limits apply to each implementation part. All parts
+        # share the same approved design slice.
         "soft_lines": 500,
         "hard_lines": 750,
         "poll_interval_s": 2,

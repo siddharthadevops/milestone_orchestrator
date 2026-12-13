@@ -910,10 +910,11 @@ class TestPortedCanonContentRules(unittest.TestCase):
         ):
             self.assertIn("Skeletons are planning contracts, not slice "
                           "notes", prompt)
-            self.assertIn("stay under about 500 changed lines where "
-                          "practical", prompt)
-            self.assertIn("Do not split cohesive work artificially", prompt)
-            self.assertNotIn("record the reason in the slice note", prompt)
+            self.assertIn("warrants a separate note and a separate approval", prompt)
+            self.assertIn("Never size a slice by lines of code", prompt)
+            self.assertNotIn("500 changed lines", prompt)
+        self.assertIn("independent design approval", self.review("skeleton"))
+        self.assertIn("slice boundaries changed by this delta", self.delta("skeleton"))
 
     def test_severity_battery_reaches_every_finding_producer(self):
         # Severity follows damage, not mechanism (operator, 2026-07-11,
@@ -981,9 +982,9 @@ class TestPortedCanonContentRules(unittest.TestCase):
             self.assertNotIn("expected files", prompt)
             self.assertNotIn("likely files", prompt)
             self.assertNotIn("file enumeration", prompt)
-        sizing = "record the reason in the slice note"
-        self.assertIn(sizing, note)
-        self.assertIn(sizing, self.review("slice_doc"))
+        for prompt in (note, self.review("slice_doc")):
+            self.assertIn("under the same approved note", prompt)
+            self.assertNotIn("500 changed lines", prompt)
 
     def test_exhaustive_sentence_exact_in_review(self):
         # The canon requires this exact sentence for full review rounds.

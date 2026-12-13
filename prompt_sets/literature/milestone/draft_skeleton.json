@@ -38,9 +38,10 @@
       {
         "text": [
           "SKELETON SCOPE",
-          "- A slice is a coherent unit of work that merits its own design and provides",
-          "  a useful boundary for advancing the milestone toward a complete and faithful",
-          "  implementation of its goal, without scope drift.",
+          "- A slice groups work that should be designed and approved together.",
+          "  Before splitting, ask what editorial decision warrants a separate note",
+          "  and a separate approval. Keep work on the same decision together",
+          "  regardless of manuscript length.",
           "- Organize by reader-facing or editorial outcome, not automatically by chapter and",
           "  never one slice per title, structure, voice, character, continuity, pacing, theme,",
           "  or readiness lens. Use only the lenses relevant to the mandate.",

@@ -153,7 +153,9 @@
           "- Every mandate requirement belongs to a coherent unit, every unit serves the mandate,",
           "  and dependencies that must be judged together remain together.",
           "- Titles, structure, voice, character, continuity, pacing, themes, and readiness are",
-          "  considered where relevant, without automatically creating one slice per chapter or lens."
+          "  considered where relevant, without automatically creating one slice per chapter or lens.",
+          "- Flag slices that separate work on the same editorial decision",
+          "  without a need for independent approval."
         ],
         "variables": [
           {

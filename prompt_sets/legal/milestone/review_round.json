@@ -169,7 +169,8 @@
           "TARGET: the skeleton at {{skeleton_path}}. Judge its fit to the actual case documents, jurisdiction, dates, represented interest, stage and requested outcome. Those sources are contextual evidence, not an unrestricted review target.",
           "COVERAGE",
           "- Every requested outcome belongs to a coherent unit, every unit serves the mandate, and dependencies that must be judged together stay together.",
-          "- Check that material factual gaps, deadlines, authority verification and contrary legal positions can be resolved by the plan without automatically adding a unit for every legal lens."
+          "- Check that material factual gaps, deadlines, authority verification and contrary legal positions can be resolved by the plan without automatically adding a unit for every legal lens.",
+          "- Flag slices that separate work on the same legal decision or deliverable without a need for independent approval."
         ],
         "variables": [
           {

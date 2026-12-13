@@ -38,9 +38,13 @@
       {
         "text": [
           "SKELETON SCOPE",
-          "- A slice is a coherent unit of work that merits its own design and provides",
-          "  a useful boundary for advancing the milestone toward a complete and faithful",
-          "  implementation of its goal, without scope drift.",
+          "- A slice groups work that should be designed and approved together.",
+          "  Before splitting, ask what design decision warrants a separate note",
+          "  and a separate approval. Different operations, implementation steps",
+          "  or tests of the same design belong in one slice.",
+          "- Never size a slice by lines of code. The driver can divide",
+          "  implementation into reviewable parts at run time, all under the same",
+          "  approved design. Split only where independent design work is warranted.",
           "- Skeletons are planning contracts, not slice notes. They keep",
           "  rough slice intent and shared invariants, then leave scope,",
           "  files, tests, risks, and acceptance detail to the just-in-time",

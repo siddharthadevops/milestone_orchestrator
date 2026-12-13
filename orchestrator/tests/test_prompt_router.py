@@ -369,6 +369,34 @@ class PromptRouterTest(unittest.TestCase):
         self.assertEqual(draft_text.count(marker), 1)
         self.assertIn("TASK EXECUTOR CATALOGUE:", draft_text)
 
+    def test_slice_boundaries_are_judged_only_in_skeleton_prompts(self):
+        root = str(LITERATURE_CORPUS.parents[1])
+        for corpus in (self.prompt_set, prompt_sets.load(root, "literature"),
+                       prompt_sets.load(root, "legal")):
+            for job in ("draft_skeleton@skeleton", "review_round@skeleton",
+                        "delta_review@skeleton", "review_round@slice_doc",
+                        "delta_review@slice_impl"):
+                with self.subTest(corpus=corpus.name, job=job):
+                    values = validation_values(corpus)
+                    if job != "draft_skeleton@skeleton":
+                        values.pop("task_executor_catalogue", None)
+                    prompt = prompt_router.assemble(
+                        corpus, job=job, executor="agent_call",
+                        material="default", values=values,
+                    )
+                    text = " ".join(prompt_router.render(prompt, values).split())
+                    if job == "draft_skeleton@skeleton":
+                        self.assertIn("warrants a separate note and a separate approval", text)
+                        self.assertNotIn("500 changed lines", text)
+                        if corpus.name == "default":
+                            self.assertIn("Never size a slice by lines of code", text)
+                    else:
+                        rule = ("independent design approval" if corpus.name == "default"
+                                else "independent approval")
+                        self.assertEqual(rule in text, job.endswith("@skeleton"))
+                        self.assertEqual("boundaries changed by this delta" in text,
+                                         job == "delta_review@skeleton")
+
     def test_standalone_brainstorming_has_its_own_closed_route(self):
         expected_questions = {
             "initial_position": [

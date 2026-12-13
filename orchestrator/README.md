@@ -203,14 +203,14 @@ Panel launches enable `git.enabled` by default for gate commits, amendments
 and delta reviews. Pass `{"git": {"enabled": false}}` in the advanced config
 for a deliberate pure-state run.
 
-Git-enabled implementation calls also keep reviews bounded. Implementers aim
-to close coherent sequential units below approximately 750 reviewable changed
-lines and may proactively return a cut whenever original slice work remains.
-At 1,000 lines the active worker receives a mandatory close instruction and
-must acknowledge it explicitly. Crossing 1,500 starts a three-minute grace; a
-real model acknowledgement extends it to ten minutes. Transport acceptance
-alone is not an acknowledgement. During the grace the delta is not judged
-again. On expiry, a fresh worker closes the work already in progress as a
+For Git-enabled implementation calls, the driver can divide work into
+separately reviewed parts under the same approved slice note. Implementers
+may return a cut at a coherent boundary when slice work remains. By default,
+at 500 reviewable changed lines the active worker receives a mandatory close
+instruction and must acknowledge it explicitly. Crossing 750 lines starts a
+three-minute grace period. A model acknowledgement extends it to ten minutes.
+Transport acceptance alone does not count. During the grace period the delta
+is not judged again. On expiry, a fresh worker closes the work in progress as a
 coherent delivery. Stabilization has no further size cutoff and never rewrites
 sound work merely to hit a number. A malformed stabilizer handoff starts
 another fresh stabilization instead of failing the run. The meter is
@@ -732,12 +732,12 @@ remain controlled through their run.
 
 ## The flow
 
-(What a milestone *is* — one bounded increment, not a whole project; sized
-into ~500-line slices — is defined in [WORKSPACE.md](../WORKSPACE.md#what-is-a-milestone).
-This section is the per-unit machinery.)
+[WORKSPACE.md](../WORKSPACE.md#what-is-a-milestone) explains which design
+decisions merit independent approval. Each milestone starts with one
+`skeleton` unit. Each slice then has one `slice_doc` unit followed by one
+or more `slice_impl` parts.
 
-For the milestone: one `skeleton` unit, then per slice a `slice_doc` and a
-`slice_impl` unit. Documentation runs:
+Documentation runs:
 
     draft (edit-permission worker call) -> wip commit
       -> codex review rounds (REPORT-ONLY) until a clean round

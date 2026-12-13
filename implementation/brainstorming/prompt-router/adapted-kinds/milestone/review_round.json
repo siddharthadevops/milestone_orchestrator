@@ -152,7 +152,9 @@
           "COVERAGE",
           "- Every mandate requirement lands in some slice, and every slice",
           "  stands reviewable alone: flag orphan requirements and slices no",
-          "  requirement justifies."
+          "  requirement justifies.",
+          "- Flag slices that separate implementation work without a",
+          "  corresponding need for independent design approval."
         ],
         "variables": [
           {

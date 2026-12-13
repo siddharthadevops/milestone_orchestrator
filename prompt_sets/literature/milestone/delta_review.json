@@ -143,7 +143,10 @@
           "TASK: incremental literary review of the CURRENT WORK TREE against base revision {{delta_base_revision}} — every committed, staged, unstaged, and newly created change after that base — plus only their direct effects. HEAD is not the baseline.",
           "REPORT ONLY. Read the manuscript evidence necessary to assess changed planning decisions without re-reviewing the whole skeleton.",
           "BASELINE: the operator's mandate at {{goal_path}} defines the literary milestone boundary.",
-          "STANDARD: {{goal_path}} — check only whether the delta contradicts the mandate or established manuscript evidence."
+          "STANDARD: {{goal_path}} — check only the delta against the mandate and established manuscript evidence.",
+          "- For slice boundaries changed by this delta, flag splits that",
+          "  separate work on the same editorial decision without a need for",
+          "  independent approval."
         ],
         "variables": [
           {

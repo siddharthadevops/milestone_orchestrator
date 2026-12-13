@@ -433,13 +433,13 @@ REUSE_HOLLOW_REFORM_ADDENDUM = (
 
 SKELETON_SCOPE_BLOCK = (
     "SKELETON SCOPE\n"
-    "- A slice is the smallest reviewable, approvable, and closeable\n"
-    "  delivery unit. Keep slices narrow: one clear intent, one\n"
-    "  reviewable surface, no unrelated scope.\n"
-    "- Plan slices so the expected change diff aims to stay under about\n"
-    "  500 changed lines where practical. Generated, lockfile, and\n"
-    "  mechanical changes do not count toward that aim. Do not split\n"
-    "  cohesive work artificially.\n"
+    "- A slice groups work that should be designed and approved together.\n"
+    "  Before splitting, ask what design decision warrants a separate note\n"
+    "  and a separate approval. Different operations, implementation steps\n"
+    "  or tests of the same design belong in one slice.\n"
+    "- Never size a slice by lines of code. The driver can divide\n"
+    "  implementation into reviewable parts at run time, all under the same\n"
+    "  approved design. Split only where independent design work is warranted.\n"
     "- Skeletons are planning contracts, not slice notes. They keep\n"
     "  rough slice intent and shared invariants, then leave scope,\n"
     "  files, tests, risks, and acceptance detail to the just-in-time\n"
@@ -451,10 +451,8 @@ SKELETON_SCOPE_BLOCK = (
 )
 
 SLICE_SIZING_LINE = (
-    "- The slice aims to stay under about 500 changed lines where\n"
-    "  practical (generated, lockfile, and mechanical changes do not\n"
-    "  count); if it is expected to exceed the target, record the\n"
-    "  reason in the slice note.\n"
+    "- Never size a slice by lines of code. The driver can divide\n"
+    "  implementation into reviewable parts under the same approved note.\n"
 )
 
 IMPLEMENTATION_SIZE_GUIDANCE = (
@@ -929,10 +927,14 @@ def _review_quality_block(unit_kind, reform=False):
             parts.append(REUSE_HOLLOW_REFORM_ADDENDUM)
         parts.append(ALTITUDE_BLOCK)
         parts.append(ALTITUDE_REVIEW_BLOCK)
-        parts.append(
-            SKELETON_SCOPE_BLOCK if unit_kind == "skeleton"
-            else SLICE_NOTE_CONTENT_BLOCK
-        )
+        if unit_kind == "skeleton":
+            parts.append(SKELETON_SCOPE_BLOCK)
+            parts.append(
+                "- Flag slices that separate implementation work without a\n"
+                "  corresponding need for independent design approval.\n"
+            )
+        else:
+            parts.append(SLICE_NOTE_CONTENT_BLOCK)
         parts.append(ADOPT_CHECK_REVIEW_LINE)
     if unit_kind == "slice_impl":
         # An impl may fold in an upstream fix the skeleton assigned via a
@@ -955,6 +957,12 @@ def _delta_quality_block(unit_kind, reform=False):
     if reform:
         parts.append(REUSE_REVIEW_REFORM_ADDENDUM)
     parts.append(DELTA_COVERAGE_LINE)
+    if unit_kind == "skeleton":
+        parts.append(
+            "- For slice boundaries changed by this delta, flag splits that\n"
+            "  separate implementation work without a corresponding need for\n"
+            "  independent design approval.\n"
+        )
     if unit_kind in DOC_UNIT_KINDS:
         # NOT REUSE_POSTURE_REVIEW_LINE: whether the ARTIFACT carries a Reuse
         # Posture section is a whole-document duty the full round already

@@ -6,48 +6,32 @@ This is the document to hand to an agent with "prepare this repo" or
 
 ## What is a milestone
 
-A milestone is **one coherent, bounded increment** of a project — a single
-goal small enough to plan, build, and review as a unit — **not** the whole
-project. A project is delivered as a **sequence of milestones**, each
-opened, driven, and closed on its own.
+A milestone is **one coherent, bounded increment** of a project. It has a
+single goal small enough to plan, build, and review as a unit. Several
+roadmap needs can share a milestone when they serve that goal. A project
+can span a sequence of milestones, each opened and closed independently.
 
-A milestone runs as one **skeleton** unit, then per slice a **slice-doc**
-unit and a **slice-impl** unit. The skeleton is a thin planning contract:
-it restates the goal, sets the boundary and non-goals, and names a short
-table of narrow slices — it does not specify or build them. Each slice is
-then documented (its note fixes scope, files, tests, acceptance) and
-implemented, and every unit is reviewed and **sealed independently** before
-the next. A slice is *the smallest reviewable, approvable, and closeable
-delivery unit — one clear intent, one reviewable surface, no unrelated
-scope.*
+For the whole milestone, roughly 5,000 lines of code and documentation
+is a planning guideline. If the goal is larger, consider a sequence of
+bounded milestones. This estimate sets no target for slice count or size.
+
+The **skeleton** restates the goal, sets the scope and non-goals, and
+lists the slices in delivery order. A milestone can have just one slice.
+
+**A slice groups work that should be designed and approved together.**
+Before splitting, ask what design decision warrants a separate note and
+approval. Keep the operations, implementation steps, and tests for the
+same design together. Reviewers should flag splits that lack an
+independent design decision.
+
+Never size a slice by lines of code. Each slice has one **slice-doc**
+unit that defines scope, tests, and acceptance criteria. The driver can
+divide **slice-impl** work into sequential parts under that same approved
+note. Each unit is reviewed and **sealed independently** before the next.
 
 During a slice, workers use focused checks for the behavior they change or
 review. The driver schedules the full repository suite only at milestone
 completion. A failing suite must be resolved before the milestone can close.
-
-**Sizing, so scope lands right.** A slice aims to stay **under about 500
-changed lines** where practical (generated, lockfile, and mechanical
-changes do not count; a slice that must exceed it records the reason in its
-note) — this is the one size the worker prompts actually pin. As a rule of
-thumb a whole milestone is **≤ ~5K lines of code with its docs (≈ up to
-~10 slices)**; past that it is **several milestones**, not one giant one.
-(The ~5K figure is planning guidance, not a mechanical gate.)
-
-**The two mistakes to avoid — both seen in real reviews:**
-
-- **Do not inflate a project into one milestone.** A skeleton is not a
-  licence to specify an entire product and then drive one mega-slice
-  through the pipeline. If the work does not decompose into a handful of
-  ~500-line slices, it is too big — split it into milestones.
-- **Do not fragment cohesive work.** Bundling several roadmap needs into
-  one milestone is normal and correct when they form one coherent
-  increment: a milestone named `N34+N35+N28+N36` is *one* 8-slice
-  milestone, not four, and a milestone may even be a single slice when the
-  increment is that small. *Do not split cohesive work artificially.*
-
-Scope is decided by **coherence and reviewable size, not by need-count**:
-group what belongs together, keep each slice small, and let the slice count
-— not extra milestones — absorb the size.
 
 ### Importer repositories: copy this
 
@@ -58,15 +42,15 @@ never open this file). Paste the block below into the top prose of your
 so a reviewer reading only your repo knows what a milestone is:
 
 > **Milestones (impl_roadmap).** A milestone is one coherent, bounded
-> increment — planned by a thin *skeleton* into a short table of narrow
-> *slices*, each slice documented, then implemented, then sealed on its
-> own. A slice is the smallest reviewable, approvable, closeable unit (one
-> clear intent, one reviewable surface), aiming under ~500 changed lines; a
-> whole milestone is roughly ≤5K lines with its docs (≈ up to 10 slices).
-> Bundling several needs into one milestone is normal — do not split
-> cohesive work artificially — and a milestone may be a single slice; past
-> ~5K lines it is several milestones, not one. Full contract: WORKSPACE.md
-> in the milestone_orchestrator repo.
+> increment that can cover several related needs. The rough 5,000-line
+> planning guideline covers the whole milestone including documentation.
+> Its *skeleton* lists one or more *slices* in delivery order.
+> A slice groups work that should be designed and approved together.
+> Split only when a design decision merits a separate note and approval.
+> Never size a slice by lines of code.
+> The driver can divide implementation into separately reviewed parts
+> under the same approved note. See WORKSPACE.md in the
+> milestone_orchestrator repo for the full contract.
 
 ## Doctrine: nothing is vendored, nothing is pinned
 

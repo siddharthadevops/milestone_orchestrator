@@ -1791,23 +1791,13 @@ DEFAULT_PROMPT_SET = {'shared/shared.json': {'description': 'Shared prompt units
                                                               {'ref': 'operator_amendments_author'},
                                                               {'text': ['SKELETON '
                                                                         'SCOPE',
-                                                                        '- A slice is '
-                                                                        'a coherent '
-                                                                        'unit of work '
-                                                                        'that merits '
-                                                                        'its own design '
-                                                                        'and provides',
-                                                                        '  a useful '
-                                                                        'boundary for '
-                                                                        'advancing the '
-                                                                        'milestone '
-                                                                        'toward a '
-                                                                        'complete and '
-                                                                        'faithful',
-                                                                        '  implementation '
-                                                                        'of its goal, '
-                                                                        'without scope '
-                                                                        'drift.',
+                                                                        '- A slice groups work that should be designed and approved together.',
+                                                                        '  Before splitting, ask what design decision warrants a separate note',
+                                                                        '  and a separate approval. Different operations, implementation steps',
+                                                                        '  or tests of the same design belong in one slice.',
+                                                                        '- Never size a slice by lines of code. The driver can divide',
+                                                                        '  implementation into reviewable parts at run time, all under the same',
+                                                                        '  approved design. Split only where independent design work is warranted.',
                                                                         '- Skeletons '
                                                                         'are planning '
                                                                         'contracts, '
@@ -2896,9 +2886,9 @@ DEFAULT_PROMPT_SET = {'shared/shared.json': {'description': 'Shared prompt units
                                                                                           'and '
                                                                                           'slices '
                                                                                           'no',
-                                                                                          '  '
-                                                                                          'requirement '
-                                                                                          'justifies.'],
+                                                                                          '  requirement justifies.',
+                                                                                          '- Flag slices that separate implementation work without a',
+                                                                                          '  corresponding need for independent design approval.'],
                                                                                  'variables': [{'name': 'task',
                                                                                                 'required': True},
                                                                                                {'name': 'goal_path',
@@ -3147,27 +3137,10 @@ DEFAULT_PROMPT_SET = {'shared/shared.json': {'description': 'Shared prompt units
                                                                                           'the '
                                                                                           'milestone '
                                                                                           'boundary.',
-                                                                                          'STANDARD: '
-                                                                                          '{{goal_path}} '
-                                                                                          '— '
-                                                                                          'check '
-                                                                                          'only '
-                                                                                          'that '
-                                                                                          'the '
-                                                                                          'DELTA '
-                                                                                          'does '
-                                                                                          'not '
-                                                                                          'contradict '
-                                                                                          'the '
-                                                                                          'mandate; '
-                                                                                          'do '
-                                                                                          'not '
-                                                                                          're-judge '
-                                                                                          'the '
-                                                                                          'whole '
-                                                                                          'skeleton '
-                                                                                          'against '
-                                                                                          'it.'],
+                                                                                          'STANDARD: {{goal_path}} — check only the DELTA against the mandate. Do not re-judge the whole skeleton.',
+                                                                                          '- For slice boundaries changed by this delta, flag splits that',
+                                                                                          '  separate implementation work without a corresponding need for',
+                                                                                          '  independent design approval.'],
                                                                                  'variables': [{'name': 'delta_base_revision',
                                                                                                 'required': True,
                                                                                                 'description': 'Commit '

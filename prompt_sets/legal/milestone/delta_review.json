@@ -161,7 +161,8 @@
           "TASK: incremental legal review of the CURRENT WORK TREE against base revision {{delta_base_revision}} — every committed, staged, unstaged and newly created change after that base — plus its direct effects. HEAD is not the baseline.",
           "REPORT ONLY. Inspect only the case and legal evidence needed to judge changed planning decisions and their direct dependencies; do not re-review the whole skeleton.",
           "BASELINE: the operator's mandate at {{goal_path}} defines the assignment, never applicable law or the truth of a factual allegation.",
-          "STANDARD: {{goal_path}} — check whether the delta contradicts the mandate, verified case evidence or applicable authorities, distinguishing work scope from legal validity."
+          "STANDARD: {{goal_path}} — check whether the delta contradicts the mandate, verified case evidence or applicable authorities, distinguishing work scope from legal validity.",
+          "- For slice boundaries changed by this delta, flag splits that separate work on the same legal decision or deliverable without a need for independent approval."
         ],
         "variables": [
           {

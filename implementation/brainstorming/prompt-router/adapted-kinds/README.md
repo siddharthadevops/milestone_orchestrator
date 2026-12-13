@@ -803,6 +803,14 @@ captured evidence it was pruned from.
     Live implementation metering and sequential parts remain unchanged. This
     supersedes the skeleton-sizing portion of decision 23.
 
+81. **Independent design approval defines a slice** (2026-12-13).
+    Building on decision 80, `draft_skeleton` keeps work on the same
+    design together. A split needs a decision worth a separate note and
+    approval. Skeleton reviewers flag unjustified splits. Delta reviewers
+    check only boundaries changed by the correction. Literature and legal
+    apply the same principle to their own decisions. The driver can still
+    review implementation in parts under one approved note.
+
 ## Content observations left untouched (not adaptation's call)
 
 - The Dante questioner keeps its fiction wrapper and an all-caps MANDATORY line.

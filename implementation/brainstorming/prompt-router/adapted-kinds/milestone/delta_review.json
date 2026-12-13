@@ -143,7 +143,10 @@
           "TASK: incremental review of the CURRENT WORK TREE against base revision {{delta_base_revision}} — every committed, staged, unstaged, and newly created change after that base — and their direct effects. HEAD is not the baseline.",
           "REPORT ONLY.",
           "BASELINE: the operator's mandate at {{goal_path}} — the milestone boundary.",
-          "STANDARD: {{goal_path}} — check only that the DELTA does not contradict the mandate; do not re-judge the whole skeleton against it."
+          "STANDARD: {{goal_path}} — check only the DELTA against the mandate. Do not re-judge the whole skeleton.",
+          "- For slice boundaries changed by this delta, flag splits that",
+          "  separate implementation work without a corresponding need for",
+          "  independent design approval."
         ],
         "variables": [
           {
