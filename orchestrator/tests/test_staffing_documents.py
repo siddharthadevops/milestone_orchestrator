@@ -670,7 +670,7 @@ class StaffingConversionTest(unittest.TestCase):
         with: the ladders below are the converted document's own.
         """
         expected_models = {
-            "codex": ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-astra"],
+            "codex": ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"],
             "claude": ["claude-sonnet-5", "claude-opus-5-5"],
         }
         expected_efforts = ["low", "medium", "high", "xhigh", "max"]

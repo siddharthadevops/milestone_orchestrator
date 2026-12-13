@@ -285,6 +285,24 @@ class TestTokenUsage(unittest.TestCase):
                     seen.exception.raw_texts, [json.dumps(event)]
                 )
 
+    def test_codex_stream_errors_require_a_later_successful_completion(self):
+        reconnect = {"type": "error", "message": "Reconnecting... 2/5"}
+        failed = {"type": "turn.failed", "error": {"message": "quota exhausted"}}
+        answer = {"type": "item.completed", "item": {
+            "type": "agent_message", "text": '{"status":"ok"}',
+        }}
+        completed = {"type": "turn.completed", "usage": {"input_tokens": 7}}
+        for events, reason in (
+            ([reconnect, answer], "Reconnecting"),
+            ([answer, completed, reconnect], "Reconnecting"),
+            ([reconnect, failed], "quota exhausted"),
+            ([failed, reconnect, answer, completed], "quota exhausted"),
+        ):
+            with self.subTest(events=events):
+                stream = "\n".join(json.dumps(event) for event in events)
+                with self.assertRaisesRegex(runners.ProviderResponseError, reason):
+                    runners._provider_transport_result("codex", stream)
+
     def test_custom_codex_template_without_output_file_keeps_answer(self):
         with tempfile.TemporaryDirectory(prefix="codex-jsonl-") as root:
             executable = os.path.join(root, "fake-codex")
@@ -294,6 +312,7 @@ import json
 import sys
 sys.stdin.read()
 answer = json.dumps({"status": "ok"})
+print(json.dumps({"type": "error", "message": "Reconnecting... 2/5"}))
 print(json.dumps({"type": "item.completed", "item": {
     "type": "agent_message", "text": answer}}))
 print(json.dumps({"type": "turn.completed", "usage": {
@@ -309,6 +328,10 @@ print(json.dumps({"type": "turn.completed", "usage": {
 
         self.assertEqual(result.text, '{"status": "ok"}')
         self.assertEqual(result.token_usage["total_tokens"], 13)
+        self.assertEqual(result.cost_payloads, [
+            {"input_tokens": 10, "cached_input_tokens": 2, "output_tokens": 3}
+        ])
+        self.assertIn("Reconnecting... 2/5", result.transport_text)
 
 
 # ---------------------------------------------------------------------------

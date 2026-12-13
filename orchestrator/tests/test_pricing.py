@@ -1,6 +1,6 @@
 import unittest
 
-from orchestrator import pricing
+from orchestrator import pricing, staffing
 
 
 class ClaudeAdapterTest(unittest.TestCase):
@@ -71,6 +71,7 @@ class CodexAdapterTest(unittest.TestCase):
         standard_in = {"input_tokens": 100_000}
         standard_out = {"input_tokens": 0, "output_tokens": 100_000}
         for model, expect_in, expect_out in (
+            ("gpt-6.3-astra", 8.00, 40.00),
             ("gpt-6.1-sol", 2.00, 10.00),
             ("gpt-6-astra", 10.00, 50.00),
             ("gpt-6-sol", 2.00, 10.00),
@@ -203,6 +204,51 @@ class CodexAdapterTest(unittest.TestCase):
             pricing.codex_api_cost(
                 "gpt-6-astra", {"input_tokens": "many", "output_tokens": 1}
             )
+        )
+
+    def test_every_staffable_codex_model_is_priced(self):
+        # Staffing can hand a task any model on its ladder; one missing here
+        # leaves every call of that task unpriced.
+        for model in staffing.FAMILY_MODELS["codex"]:
+            with self.subTest(model=model):
+                self.assertIn(model, pricing.CODEX_RATES)
+
+    def test_gpt_6_3_astra_matches_published_standard_rates(self):
+        payload = {
+            "input_tokens": 1000,
+            "cached_input_tokens": 200,
+            "cache_write_input_tokens": 300,
+            "output_tokens": 100,
+        }
+        self.assertAlmostEqual(
+            pricing.codex_api_cost("gpt-6.3-astra", payload),
+            (500 * 8.00 + 200 * 0.40 + 300 * 10.00 + 100 * 40.00)
+            / 1_000_000.0,
+            places=12,
+        )
+        at_boundary = {"input_tokens": 272_000, "output_tokens": 1000}
+        self.assertAlmostEqual(
+            pricing.codex_api_cost("gpt-6.3-astra", at_boundary),
+            (272_000 * 8.00 + 1000 * 40.00) / 1_000_000.0,
+            places=12,
+        )
+        # Published long-context prices: $16 input, $0.80 cached,
+        # $20 30m write, $60 output per 1M tokens.
+        above_boundary = {
+            "input_tokens": 300_000,
+            "cached_input_tokens": 100_000,
+            "cache_write_input_tokens": 50_000,
+            "output_tokens": 10_000,
+        }
+        self.assertAlmostEqual(
+            pricing.codex_api_cost("gpt-6.3-astra", above_boundary),
+            (
+                150_000 * 16.00
+                + 100_000 * 0.80
+                + 50_000 * 20.00
+                + 10_000 * 60.00
+            ) / 1_000_000.0,
+            places=12,
         )
 
     def test_reasoning_output_is_not_charged_twice(self):

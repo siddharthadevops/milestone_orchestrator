@@ -372,6 +372,7 @@ def _provider_transport_result(family, transport_text):
     token_usage = None
     cost_payload = None
     provider_error = None
+    codex_stream_error = None
     for event in events:
         if family == "claude" and event.get("type") == "result":
             if event.get("is_error"):
@@ -389,11 +390,15 @@ def _provider_transport_result(family, transport_text):
         ):
             error = event.get("error")
             if isinstance(error, dict):
-                provider_error = error.get("message") or json.dumps(error)
+                message = error.get("message") or json.dumps(error)
             else:
-                provider_error = error or event.get("message") or event.get(
+                message = error or event.get("message") or event.get(
                     "detail"
                 ) or "unknown provider error"
+            if event["type"] == "turn.failed":
+                provider_error = message
+            else:
+                codex_stream_error = message
         elif family == "codex" and event.get("type") == "item.completed":
             item = event.get("item") or {}
             if (
@@ -403,6 +408,8 @@ def _provider_transport_result(family, transport_text):
             ):
                 final_text = item["text"]
         elif family == "codex" and event.get("type") == "turn.completed":
+            # Codex can emit a stream error, reconnect, and finish the turn.
+            codex_stream_error = None
             token_usage = normalize_token_usage(event.get("usage"), "codex")
             # Codex reports no price, so the raw bands are what gets priced —
             # including cache_write_input_tokens, which normalization drops
@@ -413,6 +420,7 @@ def _provider_transport_result(family, transport_text):
             usage = ((event.get("params") or {}).get("tokenUsage") or {})
             token_usage = normalize_token_usage(usage.get("last"), "codex")
             cost_payload = usage.get("last")
+    provider_error = provider_error or codex_stream_error
     if provider_error is not None:
         raise ProviderResponseError(
             "family %s reported a provider failure: %s"
