@@ -294,12 +294,19 @@ DEFAULT_PROMPT_SET = {'shared/shared.json': {'description': 'Shared prompt units
                                                                '(answer once per '
                                                                'alleged defect)',
                                                                'FINDING VALIDITY',
-                                                               'Trace the failure from a supported starting state. Check that the',
-                                                               'steps can occur together, including prerequisites, ordering,',
-                                                               'exclusion and recovery. In `validity.evidence`, cite the decisive',
-                                                               'code, contract or focused test and explain how it permits the',
-                                                               'outcome. Omit claims that depend on an unsupported step. For a',
-                                                               'design contradiction, cite the conflicting requirements.',
+                                                               'Starting from a supported product operation, trace the complete',
+                                                               'execution path that produces the alleged failure. For each necessary',
+                                                               'step, answer in `validity.evidence`: Who or what initiates it? Where',
+                                                               'does it execute? Which code, contract or focused test shows it can',
+                                                               'run in that exact state and order? Cite the decisive references.',
+                                                               'Verify that the steps can occur together under the actual',
+                                                               'prerequisites, serialization, exclusion and recovery rules.',
+                                                               'Do not assume an external actor, concurrent operation or state',
+                                                               'transition without identifying a supported execution path for it.',
+                                                               'The existence of individual capabilities does not establish that',
+                                                               'their combination is reachable. If any necessary step cannot be',
+                                                               'established, omit the finding. For a design contradiction, cite the',
+                                                               'conflicting requirements in `validity.evidence`.',
                                                                '1. Guarantee: which '
                                                                'exact declared '
                                                                'guarantee, if any, '
@@ -3621,10 +3628,16 @@ DEFAULT_PROMPT_SET = {'shared/shared.json': {'description': 'Shared prompt units
                                                                       'every queued '
                                                                       'finding)',
                                                                       'Before editing, independently trace the claimed failure from a',
-                                                                      'supported starting state. Check prerequisites, ordering, exclusion',
-                                                                      'and recovery. In `validity.evidence`, cite the code, contract or',
-                                                                      'focused test that supports or refutes each claim, including rejected',
-                                                                      'ones. If a necessary step cannot occur, reject the claim and say why.',
+                                                                      'supported product operation. For each necessary step, answer these',
+                                                                      'questions in `validity.evidence`. Who or what initiates it? Where',
+                                                                      'does it execute? Which code, contract or focused test shows it can',
+                                                                      'run in that exact state and order? Cite sources for every verdict,',
+                                                                      'including rejections. Check prerequisites, serialization, exclusion',
+                                                                      'and recovery across the whole path. Verify any external actor,',
+                                                                      'concurrent operation or state transition the claim depends on.',
+                                                                      'If a necessary step lacks support, reject the claim and identify',
+                                                                      'the gap. For a design contradiction, compare the cited requirements',
+                                                                      'and explain whether they conflict.',
                                                                       '1. Guarantee: '
                                                                       'which exact '
                                                                       'declared '

@@ -33,11 +33,15 @@
           "ADVERSARIAL FINDING VALIDATION",
           "- Each finding came from a non-authoritative reviewer, not the operator. Treat every",
           "  stored field as an unverified reading, not a fact about the manuscript.",
-          "- Before editing, independently test the criticism against the current passage,",
-          "  wider manuscript context, stated intent, and editorial stage. In `validity.evidence`,",
-          "  locate the passages you checked and explain how they support or refute the claim.",
-          "  If the criticism holds, revise the passage. Reject criticism based on taste,",
-          "  missing context, or an invented standard."
+          "- Before editing, independently check the current passage, wider manuscript context,",
+          "  stated intent and editorial stage. Answer these questions in `validity.evidence`.",
+          "  Where does the issue arise? Whose voice or viewpoint matters, if any?",
+          "  What can the intended reader know at that point? How do earlier setup,",
+          "  later payoff and deliberate choices of voice affect that reading?",
+          "  Cite the decisive passages by brief quotation or precise reference for every",
+          "  verdict. Explain how they support or refute the criticism. If the criticism",
+          "  holds, revise the passage. Reject claims based on missing context, personal",
+          "  taste or an invented standard and identify the unsupported premise."
         ],
         "variables": []
       },

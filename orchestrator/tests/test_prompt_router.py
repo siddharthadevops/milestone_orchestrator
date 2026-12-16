@@ -371,10 +371,20 @@ class PromptRouterTest(unittest.TestCase):
 
     def test_finding_evidence_is_specific_to_the_selected_domain(self):
         root = str(LITERATURE_CORPUS.parents[1])
-        for corpus, review_check, fix_check in (
-            (self.prompt_set, "steps can occur together", "independently trace"),
-            (prompt_sets.load(root, "literature"), "wider context", "wider manuscript context"),
-            (prompt_sets.load(root, "legal"), "decisive sources", "primary authority"),
+        for corpus, questions, review_check, fix_check in (
+            (self.prompt_set,
+             ("Who or what initiates it?", "Where does it execute?",
+              "run in that exact state and order?"),
+             "omit the finding", "reject the claim and identify the gap"),
+            (prompt_sets.load(root, "literature"),
+             ("Where does the issue arise?", "Whose voice or viewpoint matters, if any?",
+              "What can the intended reader know at that point?"),
+             "wider context", "wider manuscript context"),
+            (prompt_sets.load(root, "legal"),
+             ("Who acts or is affected, in what capacity and when?",
+              "Where does the record establish each material fact?",
+              "which primary authority applies in that jurisdiction on the relevant date?"),
+             "decisive sources", "strongest contrary reading"),
         ):
             for kind in ("review_round", "delta_review", "fix_findings"):
                 with self.subTest(domain=corpus.name, kind=kind):
@@ -385,6 +395,8 @@ class PromptRouterTest(unittest.TestCase):
                         material="default", values=values,
                     )
                     text = " ".join(prompt_router.render(prompt, values).split())
+                    for question in questions:
+                        self.assertEqual(text.count(question), 1, question)
                     self.assertIn(fix_check if kind == "fix_findings" else review_check, text)
                     self.assertIn("validity.evidence", text)
                     self.assertIn('"evidence":"..."', text)

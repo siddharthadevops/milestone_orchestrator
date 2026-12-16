@@ -508,12 +508,19 @@ EVIDENCE_BLOCK = (
 FINDING_VALIDITY_BLOCK = (
     "JUDGMENT RUBRIC (answer once per alleged defect)\n"
     "FINDING VALIDITY\n"
-    "Trace the failure from a supported starting state. Check that the\n"
-    "steps can occur together, including prerequisites, ordering,\n"
-    "exclusion and recovery. In `validity.evidence`, cite the decisive\n"
-    "code, contract or focused test and explain how it permits the\n"
-    "outcome. Omit claims that depend on an unsupported step. For a\n"
-    "design contradiction, cite the conflicting requirements.\n"
+    "Starting from a supported product operation, trace the complete\n"
+    "execution path that produces the alleged failure. For each necessary\n"
+    "step, answer in `validity.evidence`: Who or what initiates it? Where\n"
+    "does it execute? Which code, contract or focused test shows it can\n"
+    "run in that exact state and order? Cite the decisive references.\n"
+    "Verify that the steps can occur together under the actual\n"
+    "prerequisites, serialization, exclusion and recovery rules.\n"
+    "Do not assume an external actor, concurrent operation or state\n"
+    "transition without identifying a supported execution path for it.\n"
+    "The existence of individual capabilities does not establish that\n"
+    "their combination is reachable. If any necessary step cannot be\n"
+    "established, omit the finding. For a design contradiction, cite the\n"
+    "conflicting requirements in `validity.evidence`.\n"
     "1. Guarantee: which exact declared guarantee, if any, does the observed\n"
     "   outcome violate under its actual posture (strict, optimistic,\n"
     "   eventual, or best-effort), rather than a preferred stronger design?\n"
@@ -558,10 +565,16 @@ FIX_EVIDENCE_BLOCK = (
 FIX_VERDICT_ACCOUNT_BLOCK = (
     "FIX VERDICT ACCOUNT (mandatory for every queued finding)\n"
     "Before editing, independently trace the claimed failure from a\n"
-    "supported starting state. Check prerequisites, ordering, exclusion\n"
-    "and recovery. In `validity.evidence`, cite the code, contract or\n"
-    "focused test that supports or refutes each claim, including rejected\n"
-    "ones. If a necessary step cannot occur, reject the claim and say why.\n"
+    "supported product operation. For each necessary step, answer these\n"
+    "questions in `validity.evidence`. Who or what initiates it? Where\n"
+    "does it execute? Which code, contract or focused test shows it can\n"
+    "run in that exact state and order? Cite sources for every verdict,\n"
+    "including rejections. Check prerequisites, serialization, exclusion\n"
+    "and recovery across the whole path. Verify any external actor,\n"
+    "concurrent operation or state transition the claim depends on.\n"
+    "If a necessary step lacks support, reject the claim and identify\n"
+    "the gap. For a design contradiction, compare the cited requirements\n"
+    "and explain whether they conflict.\n"
     "1. Guarantee: which exact declared guarantee, if any, does the observed\n"
     "   outcome violate under its actual posture, rather than a preferred\n"
     "   stronger design? Return it as `violated_guarantee`.\n"
@@ -2139,18 +2152,18 @@ def need_rethink_output_section():
 def finding_evidence_instruction(kind):
     """Keep the live contract visible even with older installed templates."""
     action = (
-        "Before editing, independently check each claim and explain what supports "
+        "Before editing, independently verify each claim. Explain what supports "
         "or refutes it, including for rejections."
         if kind == contracts.KIND_FIX_FINDINGS else
-        "Check that the relevant conditions hold together. Omit claims that "
-        "depend on an unsupported assumption."
+        "Omit claims that depend on an unsupported assumption."
     )
     return {
         "text": [
             "FINDING EVIDENCE",
             "Every finding at every severity requires a nonblank string in",
-            "`validity.evidence`, even if the template omits it. Cite the",
-            "source checked and explain the decisive link to the outcome.",
+            "`validity.evidence`, even if the template omits it. Which sources",
+            "establish each necessary premise? How do they apply together here?",
+            "Cite the sources checked and explain the link to the outcome.",
             action,
         ],
         "variables": [],

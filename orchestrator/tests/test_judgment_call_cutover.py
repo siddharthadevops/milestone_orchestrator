@@ -261,6 +261,7 @@ class JudgmentCallPreparationTest(unittest.TestCase):
                 self.assertIsNone(prepared.prompt_set_fallback)
                 self.assertIn("validity.evidence", prepared.prompt)
                 self.assertIn("even if the template omits it", prepared.prompt)
+                self.assertIn("How do they apply together here?", prepared.prompt)
 
     def test_registered_judgment_envelopes_validate_without_legacy_fields(self):
         review = self.prepare("review_round@slice_impl")

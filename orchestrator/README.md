@@ -875,10 +875,18 @@ records the basis for every decision, including rejection. The driver
 validates the field's presence, type and length. The agents judge whether
 the evidence supports the conclusion.
 
-For software, trace the steps from a supported starting state and check
-that their preconditions can hold together. For literature, locate the
-passage and check the surrounding text and intended effect. For legal work,
-check the record and the conditions and exceptions of applicable authority.
+Reviewers and fixers answer the domain questions in that same field.
+
+- **Software.** Trace a supported operation. Who initiates each step,
+  where does it run, and what permits that exact state and order under
+  the concurrency and recovery rules? For a design contradiction, cite the
+  conflicting requirements.
+- **Literature.** Locate the passage. What does the reader know at that
+  point? Check viewpoint, setup, payoff and the intended effect in context.
+- **Legal.** Identify the parties, capacities and dates. Cite the record
+  for each material fact. For legal claims, check the governing authority,
+  its conditions and exceptions. Explain how missing evidence affects the
+  conclusion.
 
 ### Adjudicated rejections (no infinite finding loops)
 

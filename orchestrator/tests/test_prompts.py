@@ -944,12 +944,18 @@ class TestPortedCanonContentRules(unittest.TestCase):
         for surface in review_surfaces:
             flat = normalized(surface)
             self.assertIn("PERMITTED BASELINE", flat)
+            self.assertIn("Who or what initiates it? Where does it execute?", flat)
+            self.assertIn("run in that exact state and order?", flat)
+            self.assertIn("their combination is reachable", flat)
             self.assertIn("validity.evidence", flat)
             self.assertIn('"evidence":"..."', flat)
             self.assertIn("delta BEYOND the permitted baseline", flat)
             for field in review_fields:
                 self.assertIn(field, flat)
         fixer = normalized(build_all()["fix_findings"])
+        self.assertIn("Who or what initiates it? Where does it execute?", fixer)
+        self.assertIn("run in that exact state and order?", fixer)
+        self.assertIn("reject the claim and identify the gap", fixer)
         self.assertIn("validity.evidence", fixer)
         self.assertIn('"evidence":"..."', fixer)
         for field in (
