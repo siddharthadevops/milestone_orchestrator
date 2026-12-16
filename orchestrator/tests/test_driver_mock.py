@@ -156,6 +156,7 @@ def validity(exceeds=True):
     return {
         "permitted_baseline": "the documented behavior",
         "actual_outcome": "the observed behavior",
+        "evidence": "fixture check failed" if exceeds else "fixture check passed",
         "incremental_harm": (
             "the observed behavior breaks the documented behavior"
             if exceeds else "no harm beyond the documented behavior"
@@ -176,6 +177,7 @@ def fixer_validity(exceeds=True):
             if exceeds else "no declared guarantee is violated"
         ),
         "permitted_baseline": "the documented behavior",
+        "evidence": "fixture check failed" if exceeds else "fixture check passed",
         "incremental_harm": (
             "the observed behavior exceeds that baseline"
             if exceeds else "no harm beyond the documented behavior"

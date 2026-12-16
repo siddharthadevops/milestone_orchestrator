@@ -34,6 +34,12 @@ EVIDENCE
 
 JUDGMENT RUBRIC (answer once per alleged defect)
 FINDING VALIDITY
+Trace the failure from a supported starting state. Check that the
+steps can occur together, including prerequisites, ordering,
+exclusion and recovery. In `validity.evidence`, cite the decisive
+code, contract or focused test and explain how it permits the
+outcome. Omit claims that depend on an unsupported step. For a
+design contradiction, cite the conflicting requirements.
 1. Guarantee: which exact declared guarantee, if any, does the observed
    outcome violate under its actual posture (strict, optimistic,
    eventual, or best-effort), rather than a preferred stronger design?
@@ -58,8 +64,8 @@ SEVERITY BATTERY
   at-will trigger. P2: bounded reversible victim harm or visible
   normal-use deviation. P3: no nameable victim, negligible damage,
   unchanged behavior, or rare untriggerable exposure. No nameable
-  victim caps severity at P3. Use the worst supported factor; P0-P2 must
-  state its evidence. Score the evidence, not unease.
+  victim caps severity at P3. Cite evidence for every finding. Use the
+  worst supported factor and explain any P0-P2 rating.
 
 REUSE GATE
 - Hunt for duplicates: machinery the target builds that the
@@ -146,7 +152,7 @@ Completed review:
 Each finding is exactly:
 {"id":"<unique id>","severity":"P0|P1|P2|P3","summary":"...",
  "validity":{"permitted_baseline":"...","actual_outcome":"...",
-             "incremental_harm":"...","exceeds_baseline":true},
+             "incremental_harm":"...","evidence":"...","exceeds_baseline":true},
  "plain":"<one lay sentence, under 500 chars>",
  "example":"<smallest concrete scenario, under 500 chars>",
  "contests":null|{"rejection_id":"<settled id>",

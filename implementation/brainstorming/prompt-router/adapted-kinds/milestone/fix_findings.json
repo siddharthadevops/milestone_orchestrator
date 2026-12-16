@@ -88,6 +88,11 @@
       {
         "text": [
           "FIX VERDICT ACCOUNT (mandatory for every queued finding)",
+          "Before editing, independently trace the claimed failure from a",
+          "supported starting state. Check prerequisites, ordering, exclusion",
+          "and recovery. In `validity.evidence`, cite the code, contract or",
+          "focused test that supports or refutes each claim, including rejected",
+          "ones. If a necessary step cannot occur, reject the claim and say why.",
           "1. Guarantee: which exact declared guarantee, if any, does the observed",
           "   outcome violate under its actual posture, rather than a preferred",
           "   stronger design? Return it as `violated_guarantee`.",
@@ -183,7 +188,7 @@
           "{\"id\":\"<echo>\",\"severity\":\"<echo>\",\"summary\":\"...\",",
           " \"validity\":{\"affected_party\":\"...\",\"observable_damage\":\"...\",",
           "             \"violated_guarantee\":\"...\",\"permitted_baseline\":\"...\",",
-          "             \"incremental_harm\":\"...\",\"exceeds_baseline\":true|false},",
+          "             \"incremental_harm\":\"...\",\"evidence\":\"...\",\"exceeds_baseline\":true|false},",
           " \"disposition\":\"fixed|rejected|rejected_adjudicated|blocked\",",
           " \"prevention\":null|{\"documented_in\":\"<edited path>\",\"note\":\"...\"},",
           " \"adjudication_ref\":null|\"<settled rejection id>\"}",

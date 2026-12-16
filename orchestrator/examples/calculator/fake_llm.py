@@ -252,6 +252,7 @@ def report(kind, findings):
         finding["validity"] = {
             "permitted_baseline": "the documented calculator behavior",
             "actual_outcome": finding["summary"],
+            "evidence": finding.pop("evidence"),
             "incremental_harm": "the candidate misses that behavior",
             "exceeds_baseline": True,
         }
@@ -344,12 +345,14 @@ def respond(kind, family, workspace, count, prompt):
         if scope == "skeleton" and count == 1:
             return report(kind, [
                 {"id": "F1", "severity": "P3",
-                 "summary": "skeleton lacks explicit non-goals"}
+                 "summary": "skeleton lacks explicit non-goals",
+                 "evidence": "docs/skeleton.md lists only a goal and plan."}
             ])
         if scope == "slice_impl-01" and count == 1:
             return report(kind, [
                 {"id": "F1", "severity": "P3",
-                 "summary": "calculator module lacks a docstring"}
+                 "summary": "calculator module lacks a docstring",
+                 "evidence": "calculator.py opens with import sys."}
             ])
         return report(kind, [])
 
@@ -357,17 +360,20 @@ def respond(kind, family, workspace, count, prompt):
         if scope == "skeleton" and count == 1:
             return report(kind, [
                 {"id": "F1", "severity": "P3",
-                 "summary": "goal wording is ambiguous about float support"}
+                 "summary": "goal wording is ambiguous about float support",
+                 "evidence": "The goal names operations but no operand types."}
             ])
         if scope == "skeleton" and count == 2:
             return report(kind, [
                 {"id": "F1", "severity": "P3",
-                 "summary": "goal wording is ambiguous about float support"}
+                 "summary": "goal wording is ambiguous about float support",
+                 "evidence": "The goal names operations but no operand types."}
             ])
         if scope == "slice_impl-01" and count == 1:
             return report(kind, [
                 {"id": "F1", "severity": "P3",
-                 "summary": "workspace lacks a README describing CLI usage"}
+                 "summary": "workspace lacks a README describing CLI usage",
+                 "evidence": "No README.md accompanies calculator.py."}
             ])
         return report(kind, [])
 
@@ -386,7 +392,7 @@ def respond(kind, family, workspace, count, prompt):
     if kind == "fix_findings":
         queued = parse_queued(prompt)
 
-        def echo(disposition, **extra):
+        def echo(disposition, evidence, **extra):
             out = []
             for f in queued:
                 entry = {
@@ -395,6 +401,7 @@ def respond(kind, family, workspace, count, prompt):
                     "summary": f["summary"],
                     "disposition": disposition,
                     "validity": {
+                        "evidence": evidence,
                         "affected_party": (
                             "calculator users"
                             if disposition in ("fixed", "blocked")
@@ -432,7 +439,8 @@ def respond(kind, family, workspace, count, prompt):
         if "skeleton lacks explicit non-goals" in summaries:
             append(workspace, "docs/skeleton.md",
                    "\n## Non-goals\n\nNo scientific functions.\n")
-            return ok(kind, findings=echo("fixed"),
+            return ok(kind,
+                      findings=echo("fixed", "The plan omits non-goals."),
                       files_changed=["docs/skeleton.md"])
         if ("goal wording is ambiguous about float support" in summaries
                 and count == 2):
@@ -443,6 +451,7 @@ def respond(kind, family, workspace, count, prompt):
                 kind,
                 findings=echo(
                     "rejected",
+                    "The goal places no restriction on operand types.",
                     prevention={
                         "documented_in": "docs/skeleton.md",
                         "note": "explicit float-support note added",
@@ -454,25 +463,32 @@ def respond(kind, family, workspace, count, prompt):
             ref = parse_first_registry_id(prompt) or "unknown"
             return ok(
                 kind,
-                findings=echo("rejected_adjudicated", adjudication_ref=ref),
+                findings=echo(
+                    "rejected_adjudicated",
+                    "docs/skeleton.md now specifies float operands.",
+                    adjudication_ref=ref,
+                ),
                 files_changed=[],
             )
         if any("verification suite failed" in summary
                for summary in summaries):
             write(workspace, "calculator.py", CALC_FIXED)
-            return ok(kind, findings=echo("fixed"),
+            return ok(kind,
+                      findings=echo("fixed", "test_div got 36 and expected 4."),
                       files_changed=["calculator.py"])
         if "calculator module lacks a docstring" in summaries:
             write(workspace, "calculator.py", CALC_DOCSTRING)
-            return ok(kind, findings=echo("fixed"),
+            return ok(kind,
+                      findings=echo("fixed", "calculator.py starts with import sys."),
                       files_changed=["calculator.py"])
         if "workspace lacks a README describing CLI usage" in summaries:
             write(workspace, "README.md",
                   "# Calculator\n\nUsage: python3 calculator.py "
                   "add|sub|mul|div A B\n")
-            return ok(kind, findings=echo("fixed"),
+            return ok(kind, findings=echo("fixed", "The CLI has no README.md."),
                       files_changed=["README.md"])
-        return ok(kind, findings=echo("fixed"), files_changed=[])
+        return ok(kind, findings=echo("fixed", "The scripted check failed."),
+                  files_changed=[])
 
     blocked = {
         "status": "blocked",

@@ -168,6 +168,7 @@ REPORT_VALIDITY_TEXT_FIELDS = (
     "permitted_baseline",
     "actual_outcome",
     "incremental_harm",
+    "evidence",
 )
 
 FIX_VALIDITY_TEXT_FIELDS = (
@@ -176,6 +177,7 @@ FIX_VALIDITY_TEXT_FIELDS = (
     "violated_guarantee",
     "permitted_baseline",
     "incremental_harm",
+    "evidence",
 )
 
 
@@ -1111,6 +1113,7 @@ REVIEW kinds (review_round / delta_review) add:
                               design, and declared guarantee posture>",
        "actual_outcome": "<the concrete observed outcome>",
        "incremental_harm": "<harm beyond that permitted baseline>",
+       "evidence": "<sources checked and how they establish the failure>",
        "exceeds_baseline": true},
      "plain": "<ONE sentence, <500 chars, a non-engineer understands: name what is
       being built and what is actually wrong, in everyday words — e.g.
@@ -1158,6 +1161,7 @@ Kind fix_findings adds:
        "permitted_baseline": "<independently verified normal/allowed outcome>",
        "incremental_harm": "<harm beyond that permitted baseline, or why
                             there is none>",
+       "evidence": "<independent check supporting or refuting the claim>",
        "exceeds_baseline": true | false},
      "disposition": "fixed" | "rejected" | "rejected_adjudicated" | "blocked",
      "prevention": null | {"documented_in": "<path you edited>",
@@ -1211,7 +1215,7 @@ Completed review:
 Each finding is exactly:
 {"id":"<unique id>","severity":"P0|P1|P2|P3","summary":"...",
  "validity":{"permitted_baseline":"...","actual_outcome":"...",
-             "incremental_harm":"...","exceeds_baseline":true},
+             "incremental_harm":"...","evidence":"...","exceeds_baseline":true},
  "plain":"<one lay sentence, under 500 chars>",
  "example":"<smallest concrete scenario, under 500 chars>",
  "contests":null|{"rejection_id":"<settled id>",
@@ -1239,7 +1243,7 @@ Return one result for every queued id, and no others:
 {"id":"<echo>","severity":"<echo>","summary":"...",
  "validity":{"affected_party":"...","observable_damage":"...",
              "violated_guarantee":"...","permitted_baseline":"...",
-             "incremental_harm":"...","exceeds_baseline":true|false},
+             "incremental_harm":"...","evidence":"...","exceeds_baseline":true|false},
  "disposition":"fixed|rejected|rejected_adjudicated|blocked",
  "prevention":null|{"documented_in":"<edited path>","note":"..."},
  "adjudication_ref":null|"<settled rejection id>"}

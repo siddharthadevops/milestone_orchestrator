@@ -785,6 +785,7 @@ class TestMergedOutputValidation(FilesystemCase):
             "violated_guarantee": "accepted corrections remain applicable",
             "permitted_baseline": "the correction route remains available",
             "incremental_harm": "none after this repair",
+            "evidence": "docs/slice-01.md conflicts with the accepted revision",
             "exceeds_baseline": True,
         }
         fix = {

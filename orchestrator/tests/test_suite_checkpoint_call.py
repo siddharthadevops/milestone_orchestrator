@@ -643,6 +643,7 @@ class SuiteCheckpointCallTest(unittest.TestCase):
         self.assertEqual(len(unit["fix_queue"]), 1)
         finding = unit["fix_queue"][0]
         self.assertEqual(finding["severity"], "P1")
+        self.assertIn("event %s" % event["seq"], finding["validity"]["evidence"])
         self.assertEqual(finding["failure_account"], failure)
         subject.state["milestone"]["slices"].append(
             canonical_plan.validate_canonical_plan(

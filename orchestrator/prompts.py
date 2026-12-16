@@ -508,6 +508,12 @@ EVIDENCE_BLOCK = (
 FINDING_VALIDITY_BLOCK = (
     "JUDGMENT RUBRIC (answer once per alleged defect)\n"
     "FINDING VALIDITY\n"
+    "Trace the failure from a supported starting state. Check that the\n"
+    "steps can occur together, including prerequisites, ordering,\n"
+    "exclusion and recovery. In `validity.evidence`, cite the decisive\n"
+    "code, contract or focused test and explain how it permits the\n"
+    "outcome. Omit claims that depend on an unsupported step. For a\n"
+    "design contradiction, cite the conflicting requirements.\n"
     "1. Guarantee: which exact declared guarantee, if any, does the observed\n"
     "   outcome violate under its actual posture (strict, optimistic,\n"
     "   eventual, or best-effort), rather than a preferred stronger design?\n"
@@ -540,8 +546,8 @@ SEVERITY_BATTERY_BLOCK = FINDING_VALIDITY_BLOCK + (
     "  at-will trigger. P2: bounded reversible victim harm or visible\n"
     "  normal-use deviation. P3: no nameable victim, negligible damage,\n"
     "  unchanged behavior, or rare untriggerable exposure. No nameable\n"
-    "  victim caps severity at P3. Use the worst supported factor; P0-P2 must\n"
-    "  state its evidence. Score the evidence, not unease.\n"
+    "  victim caps severity at P3. Cite evidence for every finding. Use the\n"
+    "  worst supported factor and explain any P0-P2 rating.\n"
 )
 
 FIX_EVIDENCE_BLOCK = (
@@ -551,6 +557,11 @@ FIX_EVIDENCE_BLOCK = (
 
 FIX_VERDICT_ACCOUNT_BLOCK = (
     "FIX VERDICT ACCOUNT (mandatory for every queued finding)\n"
+    "Before editing, independently trace the claimed failure from a\n"
+    "supported starting state. Check prerequisites, ordering, exclusion\n"
+    "and recovery. In `validity.evidence`, cite the code, contract or\n"
+    "focused test that supports or refutes each claim, including rejected\n"
+    "ones. If a necessary step cannot occur, reject the claim and say why.\n"
     "1. Guarantee: which exact declared guarantee, if any, does the observed\n"
     "   outcome violate under its actual posture, rather than a preferred\n"
     "   stronger design? Return it as `violated_guarantee`.\n"
@@ -2120,6 +2131,27 @@ def need_rethink_output_section():
             "Also include fields independently required by another mounted output",
             "section, such as the exact `questions` answers. Do not include origin",
             "metadata, source-finding data, a proposed solution, or ordinary work results.",
+        ],
+        "variables": [],
+    }
+
+
+def finding_evidence_instruction(kind):
+    """Keep the live contract visible even with older installed templates."""
+    action = (
+        "Before editing, independently check each claim and explain what supports "
+        "or refutes it, including for rejections."
+        if kind == contracts.KIND_FIX_FINDINGS else
+        "Check that the relevant conditions hold together. Omit claims that "
+        "depend on an unsupported assumption."
+    )
+    return {
+        "text": [
+            "FINDING EVIDENCE",
+            "Every finding at every severity requires a nonblank string in",
+            "`validity.evidence`, even if the template omits it. Cite the",
+            "source checked and explain the decisive link to the outcome.",
+            action,
         ],
         "variables": [],
     }

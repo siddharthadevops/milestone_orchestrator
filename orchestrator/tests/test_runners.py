@@ -425,6 +425,7 @@ def finding_validity(exceeds=True):
     return {
         "permitted_baseline": "the documented behavior",
         "actual_outcome": "the observed behavior",
+        "evidence": "fixture check failed" if exceeds else "fixture check passed",
         "incremental_harm": (
             "the observed behavior breaks the documented behavior"
             if exceeds else "no harm beyond the documented behavior"
@@ -448,6 +449,7 @@ def fix_finding_validity(exceeds=True):
             if exceeds else "none; no declared guarantee is violated"
         ),
         "permitted_baseline": "the documented behavior",
+        "evidence": "fixture check failed" if exceeds else "fixture check passed",
         "incremental_harm": (
             "the observed behavior breaks the documented behavior"
             if exceeds else "no harm beyond the documented behavior"
@@ -617,7 +619,7 @@ class TestValidateWorkerOutputHappy(unittest.TestCase):
 
     def test_validity_explanations_are_non_empty_strings(self):
         for key in ("permitted_baseline", "actual_outcome",
-                    "incremental_harm"):
+                    "incremental_harm", "evidence"):
             with self.subTest(key=key):
                 finding = report_finding()
                 finding["validity"][key] = "  "
@@ -639,7 +641,8 @@ class TestValidateWorkerOutputHappy(unittest.TestCase):
         cases.append((finding, "summary"))
 
         for key in (
-            "permitted_baseline", "actual_outcome", "incremental_harm"
+            "permitted_baseline", "actual_outcome", "incremental_harm",
+            "evidence",
         ):
             finding = report_finding()
             finding["validity"][key] = (
@@ -731,6 +734,7 @@ class TestValidateWorkerOutputHappy(unittest.TestCase):
             "violated_guarantee",
             "permitted_baseline",
             "incremental_harm",
+            "evidence",
         )
         for key in text_fields:
             with self.subTest(case="missing", key=key):
@@ -778,13 +782,13 @@ class TestValidateWorkerOutputHappy(unittest.TestCase):
         obj = ok_output(contracts.KIND_FIX_FINDINGS, findings=[legacy])
         contracts.validate_worker_output(obj, contracts.KIND_FIX_FINDINGS)
         # The reviewer-only field is dropped, not fatal: the fixer battery
-        # still answers its own five questions and nothing else.
+        # still contains only its required evidence and verdict fields.
         self.assertEqual(
             sorted(obj["findings"][0]["validity"]),
             sorted(text_fields + ("exceeds_baseline",)),
         )
 
-    def test_reviewer_validity_schema_stays_unchanged(self):
+    def test_reviewer_keeps_evidence_and_drops_fixer_only_fields(self):
         obj = ok_output(
             contracts.KIND_REVIEW_ROUND, findings=[report_finding()]
         )
@@ -801,8 +805,8 @@ class TestValidateWorkerOutputHappy(unittest.TestCase):
         self.assertEqual(
             sorted(surplus["findings"][0]["validity"]),
             [
-                "actual_outcome", "exceeds_baseline", "incremental_harm",
-                "permitted_baseline",
+                "actual_outcome", "evidence", "exceeds_baseline",
+                "incremental_harm", "permitted_baseline",
             ],
         )
 

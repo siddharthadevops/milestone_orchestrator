@@ -246,6 +246,22 @@ class JudgmentCallPreparationTest(unittest.TestCase):
                     prompt_sets.PROMPT_SET_FALLBACK_SEED,
                 )
 
+    def test_installed_templates_without_evidence_receive_the_live_requirement(self):
+        documents = copy.deepcopy(prompt_sets.default_seed().documents)
+        for document in ("shared/shared.json", "milestone/fix_findings.json"):
+            text = json.dumps(documents[document])
+            documents[document] = json.loads(
+                text.replace("validity.evidence", "the explanation")
+                .replace(r'\"evidence\":\"...\",', "")
+            )
+        self.write_set("installed", documents)
+        for kind in ("review_round", "delta_review", "fix_findings"):
+            with self.subTest(kind=kind):
+                prepared = self.prepare(kind + "@slice_impl", prompt_set="installed")
+                self.assertIsNone(prepared.prompt_set_fallback)
+                self.assertIn("validity.evidence", prepared.prompt)
+                self.assertIn("even if the template omits it", prepared.prompt)
+
     def test_registered_judgment_envelopes_validate_without_legacy_fields(self):
         review = self.prepare("review_round@slice_impl")
         review_reply = with_answers(review.bound, {
@@ -1524,6 +1540,7 @@ class JudgmentDriverBoundaryTest(unittest.TestCase):
                 "violated_guarantee": "accepted fixes remain reviewable",
                 "permitted_baseline": "the fixer may edit ordinary work",
                 "incremental_harm": "the required correction is missing",
+                "evidence": "fix.txt is absent from the pre-fix revision",
                 "exceeds_baseline": True,
             },
             "contests": None,

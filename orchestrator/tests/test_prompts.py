@@ -38,6 +38,7 @@ FINDINGS = [{
         "permitted_baseline": "BASELINE_SENTINEL",
         "actual_outcome": "OUTCOME_SENTINEL",
         "incremental_harm": "HARM_SENTINEL",
+        "evidence": "EVIDENCE_SENTINEL",
         "exceeds_baseline": True,
     },
 }]
@@ -516,7 +517,7 @@ class TestExistingPromptInvariants(unittest.TestCase):
         self.assertIn("delta BEYOND the permitted baseline", prompt)
         self.assertIn("invalid: use `rejected` directly", prompt)
         for value in ("BASELINE_SENTINEL", "OUTCOME_SENTINEL",
-                      "HARM_SENTINEL"):
+                      "HARM_SENTINEL", "EVIDENCE_SENTINEL"):
             self.assertIn(value, prompt)
 
     def test_registry_entries_rendered_when_present(self):
@@ -774,6 +775,7 @@ class TestPortedCanonContentRules(unittest.TestCase):
             "validity": {
                 "permitted_baseline": "truthful structural context",
                 "actual_outcome": "the context may be same-family",
+                "evidence": "The review record names the same family twice.",
                 "incremental_harm": "the rating can be biased",
                 "exceeds_baseline": True,
             },
@@ -942,10 +944,14 @@ class TestPortedCanonContentRules(unittest.TestCase):
         for surface in review_surfaces:
             flat = normalized(surface)
             self.assertIn("PERMITTED BASELINE", flat)
+            self.assertIn("validity.evidence", flat)
+            self.assertIn('"evidence":"..."', flat)
             self.assertIn("delta BEYOND the permitted baseline", flat)
             for field in review_fields:
                 self.assertIn(field, flat)
         fixer = normalized(build_all()["fix_findings"])
+        self.assertIn("validity.evidence", fixer)
+        self.assertIn('"evidence":"..."', fixer)
         for field in (
             "affected_party", "observable_damage", "violated_guarantee",
             "permitted_baseline", "incremental_harm", "exceeds_baseline",
@@ -1160,6 +1166,7 @@ class TestPortedCanonContentRules(unittest.TestCase):
             "validity": {
                 "permitted_baseline": multiline,
                 "actual_outcome": multiline,
+                "evidence": multiline,
                 "incremental_harm": multiline,
                 "exceeds_baseline": True,
             },

@@ -369,6 +369,26 @@ class PromptRouterTest(unittest.TestCase):
         self.assertEqual(draft_text.count(marker), 1)
         self.assertIn("TASK EXECUTOR CATALOGUE:", draft_text)
 
+    def test_finding_evidence_is_specific_to_the_selected_domain(self):
+        root = str(LITERATURE_CORPUS.parents[1])
+        for corpus, review_check, fix_check in (
+            (self.prompt_set, "steps can occur together", "independently trace"),
+            (prompt_sets.load(root, "literature"), "wider context", "wider manuscript context"),
+            (prompt_sets.load(root, "legal"), "decisive sources", "primary authority"),
+        ):
+            for kind in ("review_round", "delta_review", "fix_findings"):
+                with self.subTest(domain=corpus.name, kind=kind):
+                    values = validation_values(corpus)
+                    values.pop("task_executor_catalogue", None)
+                    prompt = prompt_router.assemble(
+                        corpus, job=kind + "@slice_impl", executor="agent_call",
+                        material="default", values=values,
+                    )
+                    text = " ".join(prompt_router.render(prompt, values).split())
+                    self.assertIn(fix_check if kind == "fix_findings" else review_check, text)
+                    self.assertIn("validity.evidence", text)
+                    self.assertIn('"evidence":"..."', text)
+
     def test_slice_boundaries_are_judged_only_in_skeleton_prompts(self):
         root = str(LITERATURE_CORPUS.parents[1])
         for corpus in (self.prompt_set, prompt_sets.load(root, "literature"),

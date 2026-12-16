@@ -388,6 +388,8 @@ class TestCalculatorE2E(unittest.TestCase):
         for key in ("skeleton", "slice_doc-01", "slice_impl-01"):
             unit = self.state_unit(key)
             for r in unit["rounds"]:
+                for f in r["result"].get("findings", []):
+                    self.assertTrue(f["validity"]["evidence"].strip())
                 if r["kind"] in ("review_round", "delta_review"):
                     for f in r["result"].get("findings", []):
                         self.assertIsNone(

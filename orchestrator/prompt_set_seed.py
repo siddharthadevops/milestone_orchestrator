@@ -294,6 +294,12 @@ DEFAULT_PROMPT_SET = {'shared/shared.json': {'description': 'Shared prompt units
                                                                '(answer once per '
                                                                'alleged defect)',
                                                                'FINDING VALIDITY',
+                                                               'Trace the failure from a supported starting state. Check that the',
+                                                               'steps can occur together, including prerequisites, ordering,',
+                                                               'exclusion and recovery. In `validity.evidence`, cite the decisive',
+                                                               'code, contract or focused test and explain how it permits the',
+                                                               'outcome. Omit claims that depend on an unsupported step. For a',
+                                                               'design contradiction, cite the conflicting requirements.',
                                                                '1. Guarantee: which '
                                                                'exact declared '
                                                                'guarantee, if any, '
@@ -379,12 +385,8 @@ DEFAULT_PROMPT_SET = {'shared/shared.json': {'description': 'Shared prompt units
                                                                 'or rare untriggerable '
                                                                 'exposure. No nameable',
                                                                 '  victim caps '
-                                                                'severity at P3. Use '
-                                                                'the worst supported '
-                                                                'factor; P0-P2 must',
-                                                                '  state its evidence. '
-                                                                'Score the evidence, '
-                                                                'not unease.'],
+                                                                'severity at P3. Cite evidence for every finding. Use the',
+                                                                '  worst supported factor and explain any P0-P2 rating.'],
                                                        'variables': []},
                                   'adjudicated_rejections': {'text': ['ADJUDICATED '
                                                                       'REJECTIONS '
@@ -1257,7 +1259,7 @@ DEFAULT_PROMPT_SET = {'shared/shared.json': {'description': 'Shared prompt units
                                                                            ' '
                                                                            '"validity":{"permitted_baseline":"...","actual_outcome":"...",',
                                                                            '             '
-                                                                           '"incremental_harm":"...","exceeds_baseline":true},',
+                                                                           '"incremental_harm":"...","evidence":"...","exceeds_baseline":true},',
                                                                            ' '
                                                                            '"plain":"<one '
                                                                            'lay '
@@ -3618,6 +3620,11 @@ DEFAULT_PROMPT_SET = {'shared/shared.json': {'description': 'Shared prompt units
                                                                       '(mandatory for '
                                                                       'every queued '
                                                                       'finding)',
+                                                                      'Before editing, independently trace the claimed failure from a',
+                                                                      'supported starting state. Check prerequisites, ordering, exclusion',
+                                                                      'and recovery. In `validity.evidence`, cite the code, contract or',
+                                                                      'focused test that supports or refutes each claim, including rejected',
+                                                                      'ones. If a necessary step cannot occur, reject the claim and say why.',
                                                                       '1. Guarantee: '
                                                                       'which exact '
                                                                       'declared '
@@ -3830,7 +3837,7 @@ DEFAULT_PROMPT_SET = {'shared/shared.json': {'description': 'Shared prompt units
                                                                             '             '
                                                                             '"violated_guarantee":"...","permitted_baseline":"...",',
                                                                             '             '
-                                                                            '"incremental_harm":"...","exceeds_baseline":true|false},',
+                                                                            '"incremental_harm":"...","evidence":"...","exceeds_baseline":true|false},',
                                                                             ' '
                                                                             '"disposition":"fixed|rejected|rejected_adjudicated|blocked",',
                                                                             ' '

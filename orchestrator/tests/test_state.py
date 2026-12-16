@@ -73,6 +73,7 @@ def fixer_validity(exceeds=True):
             if exceeds else "no declared guarantee is violated"
         ),
         "permitted_baseline": "the documented behavior",
+        "evidence": "fixture check failed" if exceeds else "fixture check passed",
         "incremental_harm": (
             "the observed behavior exceeds that baseline"
             if exceeds else "no harm beyond the documented behavior"
@@ -87,7 +88,7 @@ def dirty_review(kind=contracts.KIND_REVIEW_ROUND, n=1):
     findings = [
         {"id": "F%d" % (i + 1), "severity": "P1",
          "summary": "issue %d" % (i + 1),
-         "validity": finding_validity(True)}
+         "validity": dict(finding_validity(True), evidence="fixture check failed")}
         for i in range(n)
     ]
     obj = {"status": "ok", "kind": kind, "findings": findings}

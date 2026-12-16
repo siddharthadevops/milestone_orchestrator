@@ -46,6 +46,7 @@ def report_finding(fid="F1"):
         "validity": {
             "permitted_baseline": "the design makes the choice explicit",
             "actual_outcome": "the choice is not settled",
+            "evidence": "skeleton.md:1 permits two outcomes for the same input",
             "incremental_harm": "the current judgment cannot finish",
             "exceeds_baseline": True,
         },

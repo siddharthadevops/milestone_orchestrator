@@ -104,6 +104,7 @@ def reported(kind, summary, fid="F1", severity="P2"):
             "validity": {
                 "permitted_baseline": "the documented behavior",
                 "actual_outcome": "the observed behavior",
+                "evidence": "the fixture check fails on the documented input",
                 "incremental_harm": "the observed behavior breaks it",
                 "exceeds_baseline": True,
             },
@@ -123,6 +124,7 @@ def fixer_validity(exceeds=True):
             if exceeds else "no declared guarantee is violated"
         ),
         "permitted_baseline": "the documented behavior",
+        "evidence": "fixture check failed" if exceeds else "fixture check passed",
         "incremental_harm": (
             "the observed behavior exceeds that baseline"
             if exceeds else "no harm beyond the documented behavior"

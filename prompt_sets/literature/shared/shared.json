@@ -141,6 +141,10 @@
       "text": [
         "LITERARY JUDGMENT RUBRIC (answer once per alleged defect)",
         "FINDING VALIDITY",
+        "Before calling a passage defective, check its wider context and the stated intent.",
+        "Could an earlier setup, later payoff, or deliberate choice of voice explain it?",
+        "In `validity.evidence`, locate the relevant passages by brief quotation or precise",
+        "reference and show why the problem persists in context.",
         "1. Standard: which stated mandate, intended reader effect, pinned manuscript fact,",
         "   or editorial-stage expectation does the located passage fail? Separate a defect",
         "   from personal taste and from polish not required at this stage.",
@@ -170,8 +174,8 @@
         "  central reader-facing failure that defeats the declared purpose. P2: bounded,",
         "  reversible confusion or a visible structural, voice, character, pacing, thematic,",
         "  title, or readiness problem. P3: preference, negligible effect, or a local issue",
-        "  with no material reader/editorial consequence. P0-P2 require located textual",
-        "  evidence. Score the demonstrated effect, not unease."
+        "  with no material reader/editorial consequence. Every finding requires located",
+        "  textual evidence. Score the demonstrated effect, not unease."
       ],
       "variables": []
     },
@@ -571,12 +575,13 @@
         "Each finding is exactly:",
         "{\"id\":\"<unique id>\",\"severity\":\"P0|P1|P2|P3\",\"summary\":\"...\",",
         " \"validity\":{\"permitted_baseline\":\"...\",\"actual_outcome\":\"...\",",
-        "             \"incremental_harm\":\"...\",\"exceeds_baseline\":true},",
+        "             \"incremental_harm\":\"...\",\"evidence\":\"...\",\"exceeds_baseline\":true},",
         " \"plain\":\"<one lay sentence, under 500 chars>\",",
         " \"example\":\"<smallest concrete scenario, under 500 chars>\",",
         " \"contests\":null|{\"rejection_id\":\"<settled id>\",",
         "                   \"new_evidence\":\"<what changes it>\"}}",
         "Reviewers report only: never add a disposition. Empty findings means clean.",
+        "Every finding requires a nonblank string in `validity.evidence`.",
         "If the outcome does not exceed the permitted baseline, emit no finding.",
         "Plain and example must expose the defect and its scale without opening files.",
         "If a finding challenges a listed rejection, `contests` is mandatory: cite its",

@@ -203,6 +203,7 @@ class TestFixLoopSameEpisode(DriverTestCase):
             ]
             self.assertEqual(len(fix_prompts), 2)
             for prompt in fix_prompts:
+                self.assertIn('"evidence": "fixture check failed"', prompt)
                 self.assertIn(
                     '"permitted_baseline": "the documented behavior"', prompt
                 )

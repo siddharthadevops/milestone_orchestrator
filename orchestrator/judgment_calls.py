@@ -354,15 +354,17 @@ def prepare(
             ),
         )
 
-    rethink_enabled = kind in (
+    finding_call = kind in (
         contracts.KIND_REVIEW_ROUND,
         contracts.KIND_DELTA_REVIEW,
         contracts.KIND_FIX_FINDINGS,
     )
-    runtime_instructions = (
-        (prompts.need_rethink_instruction(kind),)
-        if rethink_enabled else ()
-    )
+    runtime_instructions = ()
+    if finding_call:
+        runtime_instructions = (
+            prompts.need_rethink_instruction(kind),
+            prompts.finding_evidence_instruction(kind),
+        )
     if suite_checkpoint_origin:
         runtime_instructions += (prompts.suite_checkpoint_fix_instruction(),)
     if kind in ("review_round", "delta_review"):
@@ -371,7 +373,7 @@ def prepare(
         )
     runtime_sections = (
         (prompts.need_rethink_output_section(),)
-        if rethink_enabled else ()
+        if finding_call else ()
     )
     consumer_sections = design_correction_sections + runtime_sections
 

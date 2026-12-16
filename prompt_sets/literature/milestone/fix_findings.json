@@ -33,10 +33,11 @@
           "ADVERSARIAL FINDING VALIDATION",
           "- Each finding came from a non-authoritative reviewer, not the operator. Treat every",
           "  stored field as an unverified reading, not a fact about the manuscript.",
-          "- Before editing, make one focused falsification pass against the current passage,",
-          "  necessary surrounding text, mandate, editorial stage, and the FIX VERDICT ACCOUNT.",
-          "  If the criticism survives, revise it; if it rests on taste, missing context, or an",
-          "  invented standard, reject it with textual evidence."
+          "- Before editing, independently test the criticism against the current passage,",
+          "  wider manuscript context, stated intent, and editorial stage. In `validity.evidence`,",
+          "  locate the passages you checked and explain how they support or refute the claim.",
+          "  If the criticism holds, revise the passage. Reject criticism based on taste,",
+          "  missing context, or an invented standard."
         ],
         "variables": []
       },
@@ -173,10 +174,11 @@
           "{\"id\":\"<echo>\",\"severity\":\"<echo>\",\"summary\":\"...\",",
           " \"validity\":{\"affected_party\":\"...\",\"observable_damage\":\"...\",",
           "             \"violated_guarantee\":\"...\",\"permitted_baseline\":\"...\",",
-          "             \"incremental_harm\":\"...\",\"exceeds_baseline\":true|false},",
+          "             \"incremental_harm\":\"...\",\"evidence\":\"...\",\"exceeds_baseline\":true|false},",
           " \"disposition\":\"fixed|rejected|rejected_adjudicated|blocked\",",
           " \"prevention\":null|{\"documented_in\":\"<edited path>\",\"note\":\"...\"},",
           " \"adjudication_ref\":null|\"<settled rejection id>\"}",
+          "Every result, including both rejection dispositions, requires a nonblank string in `validity.evidence`.",
           "`fixed`/`blocked` require a concrete, evidence-backed affected party,",
           "observable damage, and violated guarantee, plus exceeds_baseline=true. If any",
           "cannot be demonstrated, the finding is invalid: use `rejected`",

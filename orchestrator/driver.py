@@ -10182,6 +10182,7 @@ class Driver(object):
                            "that assigns every required implementation"
                        ),
                        "actual_outcome": gap.get("missing_or_conflict", ""),
+                       "evidence": gap["where"],
                        "incremental_harm": (
                            "the reporting step cannot implement the goal "
                            "until the design assigns the missing work"
@@ -13587,6 +13588,10 @@ class Driver(object):
                     ),
                     "actual_outcome": (
                         "The accepted checkpoint returned failed."
+                    ),
+                    "evidence": (
+                        "Verification event %s records the attached failure_account."
+                        % verification_event["seq"]
                     ),
                     "incremental_harm": (
                         "The current candidate cannot seal until the failure "

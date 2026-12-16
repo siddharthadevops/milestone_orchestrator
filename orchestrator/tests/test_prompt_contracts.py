@@ -47,6 +47,7 @@ def report_finding():
             "permitted_baseline": "Expected result",
             "actual_outcome": "Wrong result",
             "incremental_harm": "A user gets the wrong result",
+            "evidence": "The input passes validation and the result omits the last row.",
             "exceeds_baseline": True,
         },
         "plain": "A user gets the wrong result.",
@@ -65,6 +66,11 @@ def fix_finding(disposition="rejected"):
             "violated_guarantee": "The declared result contract",
             "permitted_baseline": "Only validated results are accepted",
             "incremental_harm": "An invalid result is accepted",
+            "evidence": (
+                "The focused check returned an invalid result."
+                if disposition in ("fixed", "blocked")
+                else "Validation stops the request before the alleged write."
+            ),
             "exceeds_baseline": disposition in ("fixed", "blocked"),
         },
         "disposition": disposition,
@@ -1006,6 +1012,37 @@ class PromptContractsTest(unittest.TestCase):
         }
         with self.assertRaises(contracts.ContractError):
             prompt_contracts.validate(bound, reply)
+
+    def test_every_review_and_fix_requires_its_own_evidence(self):
+        for kind, section_id, finding in (
+            ("review_round", "review_contract", report_finding()),
+            ("delta_review", "review_contract", report_finding()),
+            ("fix_findings", "fix_results", fix_finding("fixed")),
+            ("fix_findings", "fix_results", fix_finding("blocked")),
+            ("fix_findings", "fix_results", fix_finding("rejected")),
+            ("fix_findings", "fix_results", dict(
+                fix_finding("rejected_adjudicated"), adjudication_ref="prior/F1"
+            )),
+        ):
+            bound = prompt_contracts.bind(prompt(kind, (section_id,)))
+            finding["severity"] = "P3"
+            reply = {
+                "status": "ok", "kind": kind,
+                "findings": [finding, dict(copy.deepcopy(finding), id="F2")],
+            }
+            if kind == "fix_findings":
+                reply["files_changed"] = []
+            with self.subTest(kind=kind, decision=finding.get("disposition")):
+                self.assertEqual(prompt_contracts.validate(bound, copy.deepcopy(reply)), reply)
+                for value in (None, " \n ", True):
+                    invalid = copy.deepcopy(reply)
+                    validity = invalid["findings"][1]["validity"]
+                    if value is None:
+                        del validity["evidence"]
+                    else:
+                        validity["evidence"] = value
+                    with self.assertRaisesRegex(contracts.ContractError, r"findings\[1\].*evidence"):
+                        prompt_contracts.validate(bound, invalid)
 
     def test_contested_review_requires_meaningful_new_evidence(self):
         bound = prompt_contracts.bind(

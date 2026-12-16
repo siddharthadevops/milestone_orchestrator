@@ -867,6 +867,19 @@ explicit worker stops, and operator stops still require manual action. This
 does not add another correction inside a worker call or change the existing
 recovery policy for unclassified failures.
 
+### Evidence for each finding
+
+Full and delta reviewers supply a nonblank `validity.evidence` string for
+each finding. The fixer independently checks each claim before editing and
+records the basis for every decision, including rejection. The driver
+validates the field's presence, type and length. The agents judge whether
+the evidence supports the conclusion.
+
+For software, trace the steps from a supported starting state and check
+that their preconditions can hold together. For literature, locate the
+passage and check the surrounding text and intended effect. For legal work,
+check the record and the conditions and exceptions of applicable authority.
+
 ### Adjudicated rejections (no infinite finding loops)
 
 A fixer rejects directly from its concrete validity account; it never invokes
