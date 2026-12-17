@@ -2882,11 +2882,12 @@ function modelEffort(model, effort) {
 function currentWorkplace(r) {
   const unit = String(r.display_current_unit || r.current_unit || "");
   if (unit === "skeleton") return "Skeleton";
-  const match = unit.match(/^slice_(doc|impl)-(\d+)(?:-([a-z]+))?$/);
+  const match = unit.match(/^slice_(doc|impl)--?\d+(?:-([a-z]+))?$/);
   if (match) {
-    const total = Number(r.slices_total || 0);
-    const part = match[3] ? `-${match[3]}` : "";
-    return `Slice ${Number(match[2])}${part}${total ? ` / ${total}` : ""} · ${match[1]}`;
+    const position = r.current_slice_position;
+    const part = match[2] ? `-${match[2]}` : "";
+    const progress = position ? ` ${position}${part} / ${r.slices_total}` : "";
+    return `Slice${progress} · ${match[1]}`;
   }
   return unit;
 }
@@ -2932,6 +2933,26 @@ function workingChip(r) {
   return `<span class="chip working">${spinEl()}` +
          `${esc(who)}${esc(label)}</span>`;
 }
+// A running service can serve the new HTML before its Python code reloads.
+// In that case reuse the position until the run advances.
+function planPosition(summary) {
+  const id = summary.units.find(u => u.unit === summary.current_unit)?.slice_id;
+  return summary.slices.findIndex(sl => sl.id === id) + 1 || null;
+}
+async function loadMissingPosition(run) {
+  if ("current_slice_position" in run || !run.current_unit?.startsWith("slice_") ||
+      (run.process !== "running" && !run.implementation_stabilization)) return;
+  const previous = lastRuns.find(r => r.id === run.id && r.current_unit === run.current_unit &&
+    r.slices_total === run.slices_total && r.events_total === run.events_total);
+  if (previous?.current_slice_position) {
+    run.current_slice_position = previous.current_slice_position;
+    return;
+  }
+  const detail = await api("/api/runs/" + run.id).catch(() => null);
+  if (detail?.summary && detail.summary.current_unit === run.current_unit &&
+      detail.summary.slices.length === run.slices_total)
+    run.current_slice_position = planPosition(detail.summary);
+}
 async function refreshRuns() {
   // Two independent sources, one paint. Either can fail on its own tick
   // (a broken session store must not blank the milestones, and vice
@@ -2942,7 +2963,10 @@ async function refreshRuns() {
       .then(d => d.rows || []).catch(() => null),
   ]);
   if (runs === null && taskRows === null) return;  // keep last render
-  if (runs !== null) lastRuns = runs;
+  if (runs !== null) {
+    await Promise.all(runs.map(loadMissingPosition));
+    lastRuns = runs;
+  }
   if (taskRows !== null) lastTaskRows = taskRows;
   renderRunsTree_paint();
   if (selected) refreshDetail();
@@ -3441,7 +3465,7 @@ function pipelineUnitRow(u, activity, running, scopeKey, labelOverride = null) {
         u.work_cost, u.work_cost_partial,
         u.work_token_usage, u.work_token_usage_partial)}`
     : (tokens ? ` · ${esc(tokens)}` : "");
-  const slicePhase = u.unit.match(/^slice_(doc|impl)-\d+(?:-[a-z]+)?$/);
+  const slicePhase = u.unit.match(/^slice_(doc|impl)--?\d+(?:-[a-z]+)?$/);
   const phase = u.unit === "skeleton" || slicePhase;
   const label = labelOverride || (u.unit === "skeleton"
     ? "Milestone architecture"
@@ -3458,7 +3482,7 @@ function pipelineUnitRow(u, activity, running, scopeKey, labelOverride = null) {
   </div>`;
 }
 function pipelineGhostRow(key) {
-  const phase = key.match(/^slice_(doc|impl)-\d+$/);
+  const phase = key.match(/^slice_(doc|impl)--?\d+$/);
   const label = phase
     ? (phase[1] === "doc" ? "Documentation" : "Implementation")
     : key;
@@ -4073,6 +4097,8 @@ async function refreshDetail() {
     }
     if (seq !== detailSeq || runId !== selected) return;
     const s = d.status, sum = d.summary;
+    if (sum && !("current_slice_position" in s))
+      s.current_slice_position = planPosition(sum);
     currentRunName = s.name || "";
     const running = s.process === "running";
     lastEvents = sum ? (sum.last_events || []).slice().reverse() : [];
@@ -4195,12 +4221,10 @@ async function refreshDetail() {
       </div>`;
     }  // end of the settings page's cards
     if (runView !== "edit" && sum) {
-      const sliceTitle = id => {
-        const sl = (sum.slices || []).find(x => x.id === id);
-        return sl ? `<span class="unit-title">${esc(sl.title)}</span>${
+      const sliceTitle = sl =>
+        `<span class="unit-title">${esc(sl.title)}</span>${
           slicePlanSummary(sl.producer_task_executor)}
-          <span class="slice-intent">${esc(sl.intent)}</span>` : "";
-      };
+          <span class="slice-intent">${esc(sl.intent)}</span>`;
       lastWebBase = d.commit_web_base;
       lastBilling = sum.billing || null;
       const verificationRow = u => {
@@ -4261,11 +4285,11 @@ async function refreshDetail() {
       appendVerifications(null);
       // The state-backed array is the delivery order. Never reinterpret its
       // ids as a second ordering authority in the operator projection.
-      (sum.slices || []).forEach(sl => {
+      (sum.slices || []).forEach((sl, index) => {
         const rendered = renderSlicePipeline(
           sl, sum.units || [], s, running, {
-            label: `Slice ${String(sl.id).padStart(2, "0")}`,
-            title: sliceTitle(sl.id),
+            label: `Slice ${String(index + 1).padStart(2, "0")}`,
+            title: sliceTitle(sl),
             scopeKey: `run:${runId}:slice:${sl.id}`,
           }
         );
@@ -4417,7 +4441,7 @@ async function showStory(item, taskId = null) {
     if (res.suite_command)
       body += `<div class="story-note">suite_command: ${esc(res.suite_command)}</div>`;
     if (res.slices && res.slices.length)
-      body += `<div class="story-note">slices:\n${esc(res.slices.map(x => x.id + ". " + x.title).join("\n"))}</div>`;
+      body += `<div class="story-note">slices:\n${esc(res.slices.map((x, i) => (i + 1) + ". " + x.title).join("\n"))}</div>`;
     if (res.notes) body += `<div class="story-note">${esc(res.notes)}</div>`;
   } else if (d.story === "verify") {
     const boundary = d.cadence === "milestone_final" ? "milestone final"

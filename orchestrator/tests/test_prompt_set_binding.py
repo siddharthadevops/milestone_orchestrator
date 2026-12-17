@@ -324,7 +324,10 @@ class PromptSetBindingTests(unittest.TestCase):
         self.assertIn('select.value = "default"', panel)
         self.assertIn("prompt set: ${esc(sum.prompt_set)}", panel)
         self.assertIn("${esc(sl.intent)}", panel)
-        self.assertIn("(sum.slices || []).forEach(sl =>", panel)
+        self.assertIn("(sum.slices || []).forEach((sl, index) =>", panel)
+        self.assertIn('label: `Slice ${String(index + 1).padStart(2, "0")}`', panel)
+        self.assertIn('scopeKey: `run:${runId}:slice:${sl.id}`', panel)
+        self.assertIn("appendVerifications(sl.id)", panel)
         self.assertNotIn("sort((a, b) => a.id - b.id)", panel)
         self.assertNotIn("^[A-Za-z0-9_-]+$", panel)
         self.assertIn("slicePlanSummary(sl.producer_task_executor)",

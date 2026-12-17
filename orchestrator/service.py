@@ -1546,6 +1546,7 @@ def run_status(entry, home=None):
         "milestone_status": None,
         "current_unit": None,
         "display_current_unit": None,
+        "current_slice_position": None,
         "current_unit_status": None,
         "implementation_stabilization": False,
         "slices_total": 0,
@@ -1575,7 +1576,21 @@ def run_status(entry, home=None):
         info["implementation_stabilization"] = bool(
             summ.get("implementation_stabilization")
         )
-        info["slices_total"] = len(summ.get("slices") or [])
+        slices = summ.get("slices") or []
+        info["slices_total"] = len(slices)
+        current_view = next(
+            (u for u in summ.get("units") or []
+             if u.get("unit") == summ["current_unit"]),
+            None,
+        )
+        # A slice keeps its ID across plan changes and implementation parts.
+        # Only the plan's delivery order determines progress in the panel.
+        slice_id = (current_view or {}).get("slice_id")
+        if slice_id is not None:
+            info["current_slice_position"] = next(
+                (i for i, sl in enumerate(slices, 1) if sl["id"] == slice_id),
+                None,
+            )
         info["current_family"] = summ.get("current_family")
         info["current_model"] = summ.get("current_model")
         in_flight = info.get("in_flight")
@@ -1598,14 +1613,6 @@ def run_status(entry, home=None):
         # amounts alone, so it is told which families are metered.
         info["billing"] = summ.get("billing") or {}
         if home is not None and not info.get("in_flight"):
-            current_view = next(
-                (
-                    unit
-                    for unit in summ.get("units") or []
-                    if unit.get("unit") == summ.get("current_unit")
-                ),
-                None,
-            )
             waiting = next(
                 (
                     item

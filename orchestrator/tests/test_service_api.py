@@ -663,6 +663,7 @@ class ServiceApiTest(unittest.TestCase):
         self.assertEqual(detail["summary"]["milestone_status"], "open")
         self.assertEqual(detail["summary"]["current_unit"], "skeleton")
         self.assertEqual(detail["status"]["slices_total"], 0)
+        self.assertIsNone(detail["status"]["current_slice_position"])
         self.assertIsInstance(detail["log"], list)
         status, body = self.request_json("GET", "/api/runs/nope-id")
         self.assertEqual(status, 404)
@@ -675,19 +676,30 @@ class ServiceApiTest(unittest.TestCase):
         entry = registry.get(registry.load(self.home), run_id)
         state = st.load(entry["state_path"])
         state["milestone"]["slices"] = [
-            {"id": 1, "title": "one"}, {"id": 2, "title": "two"},
+            {"id": 30, "title": "first"}, {"id": 24, "title": "last"},
         ]
+        state["units"][0]["status"] = st.U_SEALED
+        st.ensure_next_unit(state)["status"] = st.U_SEALED  # doc 30
+        st.ensure_next_unit(state)["status"] = st.U_SEALED  # impl 30
+        st.ensure_next_unit(state)["status"] = st.U_SEALED  # doc 24
+        impl = st.ensure_next_unit(state)
+        st.record_implementation_cut(state, impl, "first part", "second part")
         st.save(entry["state_path"], state)
 
         _, listing = self.request_json("GET", "/api/runs")
         run = next(item for item in listing["runs"] if item["id"] == run_id)
         self.assertEqual(run["slices_total"], 2)
+        self.assertEqual(run["current_slice_position"], 2)
+        self.assertEqual(run["current_unit"], "slice_impl-24")
+        self.assertEqual(run["display_current_unit"], "slice_impl-24-a")
         self.assertEqual(run["work_duration_s"], 0.0)
         self.assertEqual(
             run["last_action_epoch"], st.summary(state)["last_event_epoch"]
         )
         _, detail = self.request_json("GET", "/api/runs/%s" % run_id)
         self.assertEqual(detail["status"]["slices_total"], 2)
+        self.assertEqual(detail["status"]["current_slice_position"], 2)
+        self.assertEqual([sl["id"] for sl in detail["summary"]["slices"]], [30, 24])
 
     def test_run_status_includes_active_brainstorming_work_once(self):
         ws = self.workspace("ws-brainstorming-clock")

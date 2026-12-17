@@ -76,6 +76,20 @@ function record(executor = 'agent_call') {
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_milestone_progress_uses_plan_position_and_keeps_part_suffixes(self):
+        self.javascript(r"""
+const run = {current_unit: 'slice_impl-25', display_current_unit: 'slice_impl-25-a',
+             current_slice_position: 7, slices_total: 17};
+assert.equal(currentWorkplace(run), 'Slice 7-a / 17 · impl');
+assert.equal(currentWorkplace({...run, display_current_unit: 'slice_impl-25-b'}),
+             'Slice 7-b / 17 · impl');
+assert.equal(currentWorkplace({current_unit: 'slice_doc-24',
+             current_slice_position: 17, slices_total: 17}), 'Slice 17 / 17 · doc');
+assert.equal(currentWorkplace({current_unit: 'skeleton'}), 'Skeleton');
+assert.equal(planPosition({slices: [{id: 30}, {id: 24}], current_unit: 'slice_doc-24',
+             units: [{unit: 'slice_doc-24', slice_id: 24}]}), 2);
+""", functions=("currentWorkplace", "planPosition"))
+
     def test_creativity_live_staffing_and_rigors_are_available_until_completion(self):
         self.javascript(r"""
 const task = record('creativity');
