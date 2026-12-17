@@ -45,7 +45,7 @@ _DECISION_SPECS = (
     ("stages[0].loop", "active", (FAMILY_UNTIL_CLEAN,)),
     ("review_breadth", "active", ("single", "double")),
     ("doc_reclassify_from", "active", contracts.RECLASSIFY_FROM_LEVELS),
-    ("impl_reclassify_from", "active", contracts.RECLASSIFY_FROM_LEVELS),
+    ("impl_reclassify_from", "active", ("disabled", "P3")),
     ("p3_defer_max_risk", "active", contracts.DRIFT_RISK_LEVELS),
     ("p3_reclassify_debt", "active", (False, True)),
     ("doc_register", "active", ("dense", "lay+hard-table")),
@@ -87,7 +87,10 @@ def semantic_hash(profile_content):
 
 
 def _validate_value(value, key, ctx):
-    values = _DECISION_VALUES[key]
+    # Existing documents may still encode wider implementation floors.
+    # Preserve their exact contents and hashes. The driver caps them at P3.
+    values = (contracts.RECLASSIFY_FROM_LEVELS if key == "impl_reclassify_from"
+              else _DECISION_VALUES[key])
     if not any(type(value) is type(candidate) and value == candidate
                for candidate in values):
         raise ProfileError(
@@ -340,15 +343,16 @@ SEEDS = {
         "sealed": False,
         "description": (
             "Cost-of-being-wrong: high (storage/contract work; the canon "
-            "itself). Two review families; documentation classifies from P2, "
-            "implementation from P1, and only low-rated findings defer; dense "
-            "contract register. Reserved fuser-discard and final-pass choices "
+            "itself). Two review families and a dense contract register. "
+            "Documentation classifies from P2 with a low threshold. Implementation "
+            "requires P3 with low or medium consequences if left unfixed. "
+            "Reserved fuser-discard and final-pass choices "
             "are retained but non-operative."
         ),
         "profile": {
             "review_breadth": "double",
             "doc_reclassify_from": "P2",
-            "impl_reclassify_from": "P1",
+            "impl_reclassify_from": "P3",
             "p3_defer_max_risk": "low",
             "p3_reclassify_debt": True,
             "doc_register": "dense",
@@ -366,15 +370,16 @@ SEEDS = {
         "sealed": False,
         "description": (
             "Cost-of-being-wrong: medium (ordinary product work). Two review "
-            "families; findings rated at-or-below medium record as debt; "
-            "documentation classifies from P2 and implementation from P1; "
-            "lay register + hard table. Reserved fuser-discard and final-pass "
+            "families and a lay register with a hard table. Documentation "
+            "classifies from P2 with a medium threshold. Implementation "
+            "requires P3 with low or medium consequences if left unfixed. "
+            "Reserved fuser-discard and final-pass "
             "choices are retained but non-operative."
         ),
         "profile": {
             "review_breadth": "double",
             "doc_reclassify_from": "P2",
-            "impl_reclassify_from": "P1",
+            "impl_reclassify_from": "P3",
             "p3_defer_max_risk": "medium",
             "p3_reclassify_debt": True,
             "doc_register": "lay+hard-table",
@@ -392,16 +397,16 @@ SEEDS = {
         "sealed": False,
         "description": (
             "Cost-of-being-wrong: low (UI shell work). One full-review family; "
-            "fix and delta-review routing stays unchanged, and findings are "
-            "fixed rather than deferred without an explicit same-family second "
-            "look. Documentation classifies from P2 and implementation from "
-            "P1; lay register + hard table. Reserved fuser-discard and "
+            "findings require correction without an explicit same-family "
+            "second look. With that look, documentation classifies from P2 "
+            "and implementation requires P3 with low or medium consequences "
+            "if left unfixed. Lay register + hard table. Reserved fuser-discard and "
             "final-pass choices are retained but non-operative."
         ),
         "profile": {
             "review_breadth": "single",
             "doc_reclassify_from": "P2",
-            "impl_reclassify_from": "P1",
+            "impl_reclassify_from": "P3",
             "p3_defer_max_risk": "medium",
             "p3_reclassify_debt": True,
             "doc_register": "lay+hard-table",

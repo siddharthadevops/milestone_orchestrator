@@ -638,10 +638,10 @@
       content becomes the goal, snapshotted at launch.</p>
     <p><b>Strategy profile</b> — governs the run's review depth.
       <b>strict</b> / <b>medium</b> use two full-review families; <b>light</b>
-      uses one. Fix and delta-review routing is unchanged. They also set separate
-      documentation/implementation classification floors and the risk
-      threshold that chooses fixing versus tracked debt. Every profile uses
-      the same deterministic seal. No seed is pre-selected on purpose — the
+      uses one. The classification floor and risk threshold govern documentation.
+      Implementation debt requires a second assessment of a P3 finding with
+      low or medium consequences if left unfixed. Every profile uses the
+      same deterministic seal. No seed is pre-selected on purpose — the
       choice is explicit.</p>
     <p><b>Staffing and material</b> — the document, rigor and milestone theme
       used from launch. No seat, model or effort is chosen here. Change any
@@ -3149,12 +3149,14 @@ function reclassifyChip(ev, unitKey, taskId = null) {
   const risk = ev.drift_risk || "unrated";
   const two = ev.drift_damage != null;
   const scale = two ? `dmg ${ev.drift_damage}` : risk;
-  const label = ev.requeued ? "debt reopened"
+  const label = ev.unaccepted ? "unaccepted"
+    : ev.requeued ? "debt reopened"
     : ev.defer_ok
     ? `DEBT · ${two ? ev.drift_damage : risk}`
     : `kept · ${scale}`;
   const title = `${ev.finding_id || ""}${two ? ` · risk ${risk}` : ""}${ev.threshold ? ` (threshold ${ev.threshold})` : ""}${ev.requeued ? " · later returned to fixing" : ""}`;
-  return `<span class="chip ${ev.defer_ok && !ev.requeued ? "clean" : "sev23"} clicky" title="${esc(title)}" onclick="showStory('debt:${esc(unitKey)}'${evidenceTaskArg(taskId)})">${esc(label)}</span>`;
+  const cls = ev.unaccepted ? "work" : ev.defer_ok && !ev.requeued ? "clean" : "sev23";
+  return `<span class="chip ${cls} clicky" title="${esc(title)}" onclick="showStory('debt:${esc(unitKey)}'${evidenceTaskArg(taskId)})">${esc(label)}</span>`;
 }
 function reclassifyWorkChip(events, unitKey, taskId = null) {
   const calls = (events || []).filter(item => item && (
@@ -3273,12 +3275,18 @@ function unitHistory(u, activity, running, taskId = null) {
   let repairCount = 0;
   let current = null;
   for (const event of events) {
-    if (event.type === "round" && event.item.kind === "review_round") {
-      const family = event.item.family || "review";
-      reviewCounts[family] = (reviewCounts[family] || 0) + 1;
-      current = {type: "review", family, number: reviewCounts[family],
-                 chips: [roundChip(event.item, taskId)]};
-      groups.push(current);
+    if (event.type === "round") {
+      if (event.item.kind === "review_round") {
+        const family = event.item.family || "review";
+        reviewCounts[family] = (reviewCounts[family] || 0) + 1;
+        current = {type: "review", family, number: reviewCounts[family], chips: []};
+        groups.push(current);
+      } else if (!current || (current.type !== "review" && current.type !== "work")) {
+        current = {type: "work", chips: []};
+        groups.push(current);
+      }
+      current.chips.push(roundChip(event.item, taskId));
+      // Both full and delta reports can own classification decisions.
       const linked = reclassByRound.get(event.item.id) || [];
       if (linked.length) {
         current.chips.push(...reclassifyHistoryChips(
@@ -3296,7 +3304,10 @@ function unitHistory(u, activity, running, taskId = null) {
       groups.push(current);
     } else if (event.type === "reclass") {
       const chips = reclassifyHistoryChips([event.item], u.unit, taskId);
-      if (current) current.chips.push(...chips);
+      if (event.item.unaccepted) {
+        current = {type: "unaccepted", chips};
+        groups.push(current);
+      } else if (current) current.chips.push(...chips);
       else lead.push(...chips);
     } else if (event.type === "repair") {
       // The episode is compact but not opaque: its own fix/delta/review
@@ -3332,14 +3343,6 @@ function unitHistory(u, activity, running, taskId = null) {
                  chips: [repairChip(repair, u.unit, taskId)]
                    .concat(work.map(w => w.chip))};
       groups.push(current);
-    } else if (event.type === "round") {
-      const chip = roundChip(event.item, taskId);
-      if (current && (current.type === "review" || current.type === "work"))
-        current.chips.push(chip);
-      else {
-        current = {type: "work", chips: [chip]};
-        groups.push(current);
-      }
     } else if (event.type === "brainstorm") {
       current = {type: "brainstorm", chips: [brainstormChip(event.item)]};
       groups.push(current);
@@ -3393,6 +3396,8 @@ function unitHistory(u, activity, running, taskId = null) {
         : group.cadence === "four_slice_checkpoint" ? "4-slice checkpoint"
         : "Suite";
       addLine("Verify", label, group.chips);
+    } else if (group.type === "unaccepted") {
+      addLine("Assessment", "", group.chips);
     } else if (group.type === "work") {
       addLine("Fix", "Work", group.chips);
     } else if (group.type === "brainstorm") {
@@ -4417,6 +4422,8 @@ async function showStory(item, taskId = null) {
       : `${d.unit} — seal result (${d.passed ? "satisfied" : "not satisfied"})${d.wave ? " — re-documentation wave" : ""}`;
     if (d.wave)
       body += `<div class="story-note">Requalified by the anchor's documentation wave (${esc(d.wave)}): the wave certified the whole documentation set, so this unit did not evaluate its own predicate.</div>`;
+    else if (!historical && d.passed && d.sequential)
+      body += `<div class="story-note">The first reviewer approved the initial version and subsequent diffs. The second reviewer approved the complete final version. ${esc(sealVerificationText(d))}</div>`;
     else if (!historical && d.passed)
       body += `<div class="story-note">Deterministic result: every configured family was clean or debt-clean on the same current bytes. ${esc(sealVerificationText(d))} No seal reviewer was called.</div>`;
     if (d.verification_event_seq != null)
@@ -4540,7 +4547,11 @@ async function showStory(item, taskId = null) {
         <span class="sev ${esc(x.severity || "P3")}">${esc(x.severity || "P3")}</span> <b>${esc(x.id || "")}</b> ${esc(x.summary || "")}
         <div class="story-disp">raised by ${esc(x.raised_by || "?")} → rated ${esc(x.drift_risk || "n/a")}${x.drift_damage ? " risk / " + esc(x.drift_damage) + " damage" : ""} by ${esc(x.cleared_by || "?")}, deferred: ${esc(x.reason || "")}</div>
       </div>`).join("") : `<div class="story-finding">no deferred debt</div>`;
-    const kept = (d.reclassify || []).filter(e => !e.defer_ok);
+    const unaccepted = (d.reclassify || []).filter(e => e.unaccepted);
+    if (unaccepted.length)
+      body += `<div class="story-note">Assessments from unaccepted reports\n` +
+        esc(unaccepted.map(e => `${e.at || ""} ${e.finding_id} — ${e.reason || ""}`).join("\n")) + `</div>`;
+    const kept = (d.reclassify || []).filter(e => !e.unaccepted && !e.defer_ok);
     if (kept.length)
       body += `<div class="story-note">kept for the fixer (rating above the run threshold, or no rating):\n` +
         esc(kept.map(e => `${e.finding_id} [${e.reclassifier}] ${e.drift_damage ? (e.drift_damage + " damage (" + (e.drift_risk || "?") + " risk)") : (e.drift_risk || "unrated")}${e.threshold ? " > " + e.threshold : ""} — ${e.reason}`).join("\n")) + `</div>`;
@@ -4998,6 +5009,8 @@ function strategyDecisionValue(content, key) {
       return undefined;
     current = current[part];
   }
+  if (key === "impl_reclassify_from" && ["P0","P1","P2"].includes(current))
+    return "P3";
   return current;
 }
 function setStrategyDecision(content, key, value) {

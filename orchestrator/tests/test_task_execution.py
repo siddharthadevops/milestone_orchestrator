@@ -71,7 +71,7 @@ DEEP_HOST = r'''
 import sys, time
 from orchestrator import contracts, runners, task_api
 from orchestrator.tests.test_reviewed_task_api import ReviewedTaskOrderingTest
-from orchestrator.tests.test_driver_mock import finding, ok, report, step
+from orchestrator.tests.test_driver_mock import finding, report, step
 home, identity, worker = sys.argv[1:]
 factory_calls = []
 class FixRunner(runners.MockRunner):
@@ -92,12 +92,7 @@ def factory(_config, _workspace):
         contracts.KIND_REVIEW_ROUND, [finding("F1", "fix the demonstrated behavior", severity="P2")]
     ))
     review.pop("expect_family", None)
-    classification = step(contracts.KIND_RECLASSIFY, ok(
-        contracts.KIND_RECLASSIFY, drift_risk="high", drift_damage="high",
-        reason="The demonstrated behavior must be fixed before continuing.",
-    ))
-    classification.pop("expect_family", None)
-    return FixRunner([production, review, classification])
+    return FixRunner([production, review])
 host = task_api.DirectTaskHost(home, runner_factory=factory, poll_interval=0.001)
 host.start(host.store.record(identity), ReviewedTaskOrderingTest._config)
 while True:

@@ -375,6 +375,15 @@ def _reclassify(obj, bound, options, ctx):
     _text(obj, "reason", ctx)
 
 
+def _implementation_damage(obj, bound, options, ctx):
+    del options
+    _kind(bound, ("reclassify",))
+    if obj.get("damage_basis") != "unfixed_consequences":
+        raise contracts.ContractError(
+            "%s: damage_basis must be unfixed_consequences" % ctx
+        )
+
+
 def _turn(expected_kind, allow_ready):
     def validate(obj, bound, options, ctx):
         del options
@@ -919,6 +928,7 @@ REGISTERED_SECTIONS = {
     "questioner_turn_envelope": _turn("questioner_turn", True),
     "questioner_readiness": _questioner_readiness,
     "reclassify_result": _reclassify,
+    "implementation_damage": _implementation_damage,
     "suite_checkpoint_result": _suite_checkpoint,
     "create_genes_result": _create_genes,
     "compose_candidates_result": _compose_candidates,
@@ -933,7 +943,7 @@ _PROTOCOL_FIELDS = frozenset({
     "files_changed", "implementation_cut", "finding", "target_path",
     "findings", "retry_reason", "questions", "markdown", "ready",
     "tests_modified", "tests_changed",
-    "drift_risk", "drift_damage", "reason", "commands", "authority",
+    "drift_risk", "drift_damage", "damage_basis", "reason", "commands", "authority",
     "results", "failure_account", "deferred_failures", "suite_command",
     "suite_command_finding_id", "slices", "battery", "gaps", "request",
     "result_mode", "max_rounds", "failure_gap", "design_update",
@@ -1014,6 +1024,8 @@ def _allowed_fields(bound, obj):
             allowed.update((
                 "status", "kind", "drift_risk", "drift_damage", "reason",
             ))
+        elif section_id == "implementation_damage":
+            allowed.add("damage_basis")
         elif section_id == "suite_checkpoint_result":
             allowed.update(("status", "kind", "commands", "results"))
             if status in ("passed", "failed", "no_suite", "not_verified"):

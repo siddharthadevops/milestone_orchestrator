@@ -238,16 +238,16 @@ class DocDeferScopeTest(unittest.TestCase):
 
 
 class ImplDeferScopeTest(unittest.TestCase):
-    """The implementation classification floor defaults to P1."""
+    """The implementation classification floor is capped at P3."""
 
-    def test_impl_scope_defaults_to_p1_through_p3_for_every_profile(self):
+    def test_impl_scope_is_p3_for_every_profile(self):
         self.assertEqual(
-            it.impl_defer_scope(_state({})), ("P1", "P2", "P3")
+            it.impl_defer_scope(_state({})), ("P3",)
         )
         for name in ("legacy", "strict", "medium", "light"):
             state = _state({"profile": profiles.SEEDS[name]["profile"]})
             self.assertEqual(
-                it.impl_defer_scope(state), ("P1", "P2", "P3")
+                it.impl_defer_scope(state), ("P3",)
             )
 
     def test_impl_floor_is_independent_from_doc_floor(self):
@@ -256,10 +256,10 @@ class ImplDeferScopeTest(unittest.TestCase):
             "impl_reclassify_from": "P2",
         })
         self.assertEqual(it.doc_defer_scope(state), ())
-        self.assertEqual(it.impl_defer_scope(state), ("P2", "P3"))
+        self.assertEqual(it.impl_defer_scope(state), ("P3",))
 
     def test_defer_scope_for_dispatches_by_phase(self):
-        # Defaults are independent: docs start at P2, implementation at P1.
+        # Defaults are independent: docs start at P2, implementation at P3.
         state = _state({"profile": profiles.SEEDS["light"]["profile"]})
         self.assertEqual(set(it.defer_scope_for(state, st.UNIT_SKELETON)),
                          {"P2", "P3"})
@@ -267,7 +267,7 @@ class ImplDeferScopeTest(unittest.TestCase):
                          {"P2", "P3"})
         self.assertEqual(
             it.defer_scope_for(state, st.UNIT_SLICE_IMPL),
-            ("P1", "P2", "P3"),
+            ("P3",),
         )
         # Any other kind defers nothing.
         self.assertEqual(it.defer_scope_for(state, "something_else"), ())

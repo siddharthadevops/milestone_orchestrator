@@ -4,10 +4,9 @@ Starts the local-service HTTP server in a thread over a temporary --home,
 then exercises the JSON API exactly like the panel does: POST /api/runs with
 the fake-LLM calculator config (the same scenario as run_demo.sh: deliberate
 div bug, a first-family review finding whose scripted fix also corrects that
-bug, and a second-family review finding -> fix episode -> clean restart -> one
-final suite), poll until the milestone closes, then stop/forget. Service
-launches enable git by
-default (the panel promises the FULL enforced flow), so like the demo this
+bug, and a second-family review finding -> fix episode -> Codex delta ->
+Claude review -> one final suite), poll until the milestone closes, then
+stop/forget. Service launches enable git by default, so like the demo this
 run exercises delta reviews, amends, and gate commits — inside the
 tempdir workspace only.
 
@@ -152,9 +151,6 @@ class TestServicePanelE2E(unittest.TestCase):
                 ],
             },
             "timeouts": {"codex": 60, "claude": 60},
-            # The skeleton defaults to claude/opus-5/max in real runs; in this
-            # fake-CLI scenario keep it on codex (the fake claude only scripts
-            # review work, not skeleton drafting/fixing).
             "acts": {"skeletoner": "codex"},
             "verification": ["python3 run_checks.py"],
             # The calculator fake writes its canonical artifacts under docs/.
@@ -235,6 +231,7 @@ class TestServicePanelE2E(unittest.TestCase):
                 ("skeleton", "sealed"),
                 ("slice_doc-01", "sealed"),
                 ("slice_impl-01", "sealed"),
+                ("milestone_verification-1", "sealed"),
             ],
         )
         impl = self._find_unit(summary, "slice_impl-01")
@@ -255,53 +252,40 @@ class TestServicePanelE2E(unittest.TestCase):
             "review_round", impl_kinds,
             "no review rounds on impl: %r" % (impl["rounds"],),
         )
-        # Claude's missing-README finding forces another fix episode after
-        # codex was clean. Accepted byte changes restart the whole review
-        # cycle; with git enabled every fix is followed by a delta review.
+        # Claude's README fix needs Codex on the patch and Claude on the
+        # final bytes. The earlier full Codex approval remains in the seal.
         self.assertEqual(
-            impl_kinds[-4:],
-            ["fix_findings", "delta_review", "review_round", "review_round"],
-            "expected the README fix followed by a complete clean review "
-            "restart: %r" % (impl["rounds"],),
+            [(r["kind"], r["family"]) for r in impl["rounds"][-5:]],
+            [
+                ("review_round", "codex"),
+                ("review_round", "claude"),
+                ("fix_findings", "codex"),
+                ("delta_review", "codex"),
+                ("review_round", "claude"),
+            ],
         )
-        final_reviews = [
-            round_["id"]
-            for round_ in impl["rounds"]
-            if round_["kind"] == "review_round" and not round_["findings"]
-        ][-2:]
-        self.assertEqual(impl["seals"][0]["reviews"], final_reviews)
+        coverage = [impl["rounds"][i] for i in (-5, -2, -1)]
+        self.assertTrue(all(not r["findings"] for r in coverage))
+        self.assertEqual(impl["seals"][0]["reviews"], [r["id"] for r in coverage])
 
-        # There is no pre-implementation baseline. The one logical slice is
-        # also the milestone end, so its suite runs after the last clean review.
+        # The sibling verification runs once, after the implementation seal.
         state = st.load(detail["entry"]["state_path"])
         events = state["events"]
-        verifications = [
-            e for e in events
-            if e["type"] == "verification" and e["unit"] == "slice_impl-01"
-        ]
+        verifications = [e for e in events if e["type"] == "verification"]
         self.assertEqual(
-            [e["boundary"] for e in verifications], ["final"]
+            [(e["unit"], e["boundary"], e["cadence"]) for e in verifications],
+            [("milestone_verification-1", "final", "complete_verification")],
         )
-        self.assertEqual(verifications[0]["cadence"], "milestone_final")
         self.assertFalse(verifications[0].get("reused", False))
-        self.assertTrue(all(e["ok"] for e in verifications))
-        self.assertTrue(all(
-            not str(r.get("source_round_id") or "").startswith(
-                "slice_impl-01-verify-"
-            )
-            for r in next(
-                u for u in state["units"]
-                if st.unit_key(u) == "slice_impl-01"
-            )["rounds"]
-            if r["kind"] == "fix_findings"
-        ))
-        last_review_seq = max(
-            e["seq"] for e in events
-            if e["type"] == "round_recorded"
-            and e.get("unit") == "slice_impl-01"
-            and e.get("kind") == "review_round"
+        self.assertTrue(verifications[0]["ok"])
+        verification = self._find_unit(summary, "milestone_verification-1")
+        self.assertFalse(verification["rounds"])
+        seal = next(
+            e for e in events
+            if e["type"] == "seal_satisfied" and e.get("unit") == "slice_impl-01"
         )
-        self.assertGreater(verifications[-1]["seq"], last_review_seq)
+        self.assertEqual(seal["reviews"], impl["seals"][0]["reviews"])
+        self.assertGreater(verifications[0]["seq"], seal["seq"])
         # The run list shows the same closed run.
         status, body = self._request("GET", "/api/runs")
         self.assertEqual(status, 200, body)

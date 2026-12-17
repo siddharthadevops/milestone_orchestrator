@@ -163,8 +163,11 @@ def doc_defer_scope(state):
 
 
 def impl_defer_scope(state):
-    """Configured implementation scope; P1 means P1, P2, and P3."""
-    return _configured_defer_scope(state, "impl_reclassify_from", "P1")
+    """Older profiles with wider classification floors still only allow P3."""
+    return (
+        () if effective_config(state).get("impl_reclassify_from") == "disabled"
+        else ("P3",)
+    )
 
 
 def defer_scope_for(state, unit_kind):
@@ -175,7 +178,7 @@ def defer_scope_for(state, unit_kind):
 
     if unit_kind in (st.UNIT_SKELETON, st.UNIT_SLICE_DOC):
         return doc_defer_scope(state)
-    if unit_kind == st.UNIT_SLICE_IMPL:
+    if unit_kind in (st.UNIT_SLICE_IMPL, st.UNIT_MILESTONE_VERIFICATION):
         return impl_defer_scope(state)
     return ()
 

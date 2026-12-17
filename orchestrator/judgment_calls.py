@@ -219,6 +219,7 @@ def prepare(
     suite_checkpoint_origin=False,
     adjudication_ids=(),
     contestable_ids=(),
+    implementation_rating=False,
 ):
     """Freshly resolve, render, bind, and pair one direct technical charge."""
     if job not in JUDGMENT_JOBS:
@@ -365,6 +366,8 @@ def prepare(
             prompts.need_rethink_instruction(kind),
             prompts.finding_evidence_instruction(kind),
         )
+        if job.endswith("@slice_impl") and not suite_checkpoint_origin:
+            runtime_instructions += (prompts.implementation_obligations_instruction(),)
     if suite_checkpoint_origin:
         runtime_instructions += (prompts.suite_checkpoint_fix_instruction(),)
     if kind in ("review_round", "delta_review"):
@@ -375,6 +378,12 @@ def prepare(
         (prompts.need_rethink_output_section(),)
         if finding_call else ()
     )
+    if implementation_rating:
+        if kind != contracts.KIND_RECLASSIFY:
+            raise prompt_router.PromptRouterError(
+                "only reclassify accepts an implementation rating"
+            )
+        runtime_sections = (prompts.implementation_damage_section(),)
     consumer_sections = design_correction_sections + runtime_sections
 
     charge_values = dict(values)

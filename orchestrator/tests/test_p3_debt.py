@@ -4,8 +4,8 @@ When `p3_reclassify_debt` is on, eligible full- and delta-review findings
 receive classification one by one. Ratings below the configured threshold
 become tracked debt; only the remaining findings reach the fixer. One blocking
 finding never drags accepted debt into its fix cycle. The configurable scope is
-phase-dependent (interpreter.defer_scope_for): documentation defaults to P2/P3
-and implementation defaults to P1/P2/P3.
+phase-dependent (interpreter.defer_scope_for). Documentation defaults to P2/P3.
+Implementation only admits P3 with low or medium unfixed consequences.
 """
 
 import copy
@@ -171,6 +171,15 @@ def reclassify(defer_ok, family, reason="verified", risk=None,
                    drift_damage=damage or lvl,
                    reason=reason),
                 family=family, side_effect=side_effect)
+
+
+def implementation_rating(damage, family="claude", risk="low"):
+    return step(
+        "reclassify",
+        ok("reclassify", drift_risk=risk, drift_damage=damage,
+           damage_basis="unfixed_consequences", reason="Observed impact in use."),
+        family=family,
+    )
 
 
 class TestP3Debt(DriverTestCase):
@@ -1410,13 +1419,13 @@ class TestP3Debt(DriverTestCase):
                      report("review_round",
                             [finding("F1", "module lacks a docstring")]),
                      family="codex"),
-                reclassify(True, family="claude", reason="cosmetic polish"),
+                implementation_rating("medium", risk="xhigh"),
                 # claude impl round: also a lone P3 -> codex defers
                 step("review_round",
                      report("review_round",
                             [finding("F1", "test names could be clearer")]),
                      family="claude"),
-                reclassify(True, family="codex", reason="test-naming nit"),
+                implementation_rating("low", family="codex"),
                 no_suite_checkpoint(),
             ])
             driver = drv.Driver(path, runner=mock)
@@ -1437,37 +1446,108 @@ class TestP3Debt(DriverTestCase):
                              {"claude", "codex"})
             self.assertEqual(impl["seals"][0]["halves"], {})
 
-    def test_impl_round_p1_is_classified_and_preserved_as_p1_debt(self):
-        with tempfile.TemporaryDirectory(prefix="orch-mock-") as ws:
-            path = self._impl_pending(ws)
-            mock = runners.MockRunner([
-                step("implement",
-                     ok(
-                         "implement",
-                         files_changed=["calculator.py"],
-                     ),
-                     family="codex",
-                     side_effect=write_file(
-                         "calculator.py", "def add(a, b):\n    return a + b\n")),
-                step("review_round",
-                     report("review_round", [finding(
-                         "F1", "rare implementation edge", severity="P1"
-                     )]),
-                     family="codex"),
-                reclassify(
-                    True, family="claude", reason="bounded later repair"
-                ),
-            ])
-            driver = drv.Driver(path, runner=mock)
-            self.step_until(
-                driver,
-                lambda state: bool(state["units"][-1].get("debt")),
-                max_steps=200,
+            for entry in impl["debt"]:
+                self.assertEqual(entry["damage_basis"], "unfixed_consequences")
+            for _family, kind, prompt in mock.calls:
+                if kind == "reclassify":
+                    self.assertIn("unfixed_consequences", prompt)
+
+    def test_impl_round_and_delta_keep_serious_and_contested_findings(self):
+        with tempfile.TemporaryDirectory(prefix="orch-impl-debt-") as ws:
+            path = self._impl_pending(
+                ws, impl_reclassify_from="P0", p3_defer_max_risk="xhigh"
             )
-            impl = st.load(path)["units"][-1]
-            self.assertEqual(mock.script, [])
-            self.assertEqual(impl["debt"][0]["severity"], "P1")
-            self.assertEqual(impl["fix_queue"], [])
+            state = st.load(path)
+            st.record_debt(state, state["units"][-1], [
+                {"id": "prior", "summary": "Old wording", "severity": "P3"}
+            ], "round", "prior-review")
+            st.save(path, state)
+            script = [
+                step("implement", ok("implement", files_changed=["calculator.py"]),
+                     family="codex", side_effect=write_file("calculator.py", "x=0\n")),
+                step("review_round", report("review_round", [
+                    finding("F0", "blocking", "P0"),
+                    finding("F1", "major", "P1"),
+                    finding("F2", "normal", "P2"),
+                    finding("F3", "minor"),
+                    finding("F4", "costly failure"),
+                    finding("F5", "new evidence", contests={
+                        "rejection_id": "prior", "new_evidence": "changed behavior",
+                    }),
+                ]), family="codex"),
+                implementation_rating("low"),
+                implementation_rating("high"),
+            ]
+            runner = runners.MockRunner(script)
+            driver = drv.Driver(path, runner=runner)
+            self.step_until(driver, lambda s: s["units"][-1]["status"] == st.U_FIXING)
+            saved = st.load(path)
+            impl = saved["units"][-1]
+            self.assertEqual(runner.script, [])
+            self.assertEqual([f["id"] for f in impl["fix_queue"]],
+                             ["F0", "F1", "F2", "F4", "F5"])
+            self.assertEqual([d["id"] for d in st.active_debt(saved, impl)],
+                             ["codex-F3"])
+            runner = runners.MockRunner([
+                step("fix_findings", fix_ok([
+                    triaged(f["id"], "fixed", severity=f["severity"])
+                    for f in impl["fix_queue"]
+                ], files_changed=["calculator.py"]), family="codex",
+                     side_effect=write_file("calculator.py", "x=1\n")),
+                step("delta_review", report("delta_review", [
+                    finding("D1", "defect", "P2"),
+                    finding("D2", "changed impact", contests={
+                        "rejection_id": "codex-F3", "new_evidence": "new caller",
+                    }),
+                    finding("D3", "minor"),
+                    finding("D4", "severe impact"),
+                ]), family="codex"),
+                implementation_rating("medium"),
+                implementation_rating("xhigh"),
+            ])
+            driver = drv.Driver(path, runner=runner)
+            self.step_until(driver, lambda s: (
+                s["units"][-1]["status"] == st.U_FIXING
+                and s["units"][-1]["fix_queue"][0]["id"] == "D1"
+            ))
+            saved = st.load(path)
+            impl = saved["units"][-1]
+            self.assertEqual(runner.script, [])
+            self.assertEqual([f["id"] for f in impl["fix_queue"]],
+                             ["D1", "D2", "D4"])
+            self.assertEqual([d["id"] for d in st.active_debt(saved, impl)],
+                             ["codex-D3"])
+            self.assertEqual([
+                (e["finding_id"], e["damage_basis"], e["defer_ok"])
+                for e in saved["events"] if e["type"] == "reclassify_recorded"
+            ], [
+                ("codex-F3", "unfixed_consequences", True),
+                ("codex-F4", "unfixed_consequences", False),
+                ("codex-D3", "unfixed_consequences", True),
+                ("codex-D4", "unfixed_consequences", False),
+            ])
+
+    def test_frozen_policy_cannot_widen_impl_or_verification_debt(self):
+        with tempfile.TemporaryDirectory(prefix="orch-debt-") as ws:
+            path = self._impl_pending(ws)
+            driver = drv.Driver(path, runner=runners.MockRunner([]))
+            for kind in (st.UNIT_SLICE_IMPL, st.UNIT_MILESTONE_VERIFICATION):
+                unit = {"kind": kind, "reviewed_policy": {
+                    "impl_reclassify_from": "P1", "p3_defer_max_risk": "xhigh",
+                }}
+                policy = driver._worker_result_policy(unit)
+                self.assertEqual(policy["defer_scope"], ["P3"])
+                self.assertEqual(policy["p3_defer_max_risk"], "medium")
+                old = dict(policy, defer_scope=["P1", "P2", "P3"],
+                           p3_defer_max_risk="xhigh")
+                record = {"order": {"request": {"context": {
+                    "worker_result_policy": old,
+                }}}}
+                self.assertEqual(driver._worker_task_result_policy(record, unit),
+                                 policy)
+                old["defer_scope"] = []
+                recovered = driver._worker_task_result_policy(record, unit)
+                self.assertEqual(recovered["defer_scope"], [])
 
     def test_configured_p3_impl_floor_keeps_p2_for_the_fixer(self):
         # A narrower operator floor remains possible per run.

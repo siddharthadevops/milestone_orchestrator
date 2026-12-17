@@ -602,6 +602,16 @@ class TestDeferredDebtPrompts(unittest.TestCase):
                 self.assertNotIn("EXAMPLE_SENTINEL", prompt)
                 self.assertNotIn("RATIONALE_SENTINEL", prompt)
 
+    def test_implementation_damage_is_not_repair_effort(self):
+        item = dict(self.DEBT[0], severity="P3", damage_basis="unfixed_consequences")
+        prompt = prompts.build_reclassify(
+            FAMILY, WORKSPACE, item, "module.py", unit_kind="slice_impl"
+        )
+        self.assertIn("Ignore repair cost", prompt)
+        self.assertIn("unfixed_consequences", prompt)
+        self.assertNotIn("Price the CORRECTION", prompt)
+        self.assertIn("P3; consequences=low", prompts._debt_block([item]))
+
     def test_debt_requires_new_evidence_to_reopen(self):
         prompt = normalized(self._builders()["review"])
         for atom in (

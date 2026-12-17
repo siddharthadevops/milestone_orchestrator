@@ -488,7 +488,6 @@ def skeleton_script():
                  "docs/skeleton.md",
                  "\nNote: operations are defined over floats.\n")),
         step("delta_review", report("delta_review"), family="codex"),
-        step("review_round", report("review_round"), family="codex"),
         step("review_round",
              report("review_round",
                     [finding("F1",
@@ -566,7 +565,6 @@ def impl_script():
              family="codex",
              side_effect=write_file("README.md", "# Calculator\n\nUsage.\n")),
         step("delta_review", report("delta_review"), family="codex"),
-        step("review_round", report("review_round"), family="codex"),
         step("review_round", report("review_round"), family="claude"),
         suite_checkpoint_step(VERIFY_CMD, status="failed"),
     ]
@@ -672,9 +670,8 @@ class TestHappyLifecycle(DriverTestCase):
                     ("skeleton-claude-r1", "review_round", "claude"),
                     ("skeleton-codex-r5", "fix_findings", "codex"),
                     ("skeleton-codex-r6", "delta_review", "codex"),
-                    ("skeleton-codex-r7", "review_round", "codex"),
                     ("skeleton-claude-r2", "review_round", "claude"),
-                    ("skeleton-codex-r8", "fix_findings", "codex"),
+                    ("skeleton-codex-r7", "fix_findings", "codex"),
                     ("skeleton-claude-r3", "review_round", "claude"),
                 ],
             )
@@ -693,13 +690,12 @@ class TestHappyLifecycle(DriverTestCase):
                     ("slice_impl-01-claude-r1", "review_round", "claude"),
                     ("slice_impl-01-codex-r5", "fix_findings", "codex"),
                     ("slice_impl-01-codex-r6", "delta_review", "codex"),
-                    ("slice_impl-01-codex-r7", "review_round", "codex"),
                     ("slice_impl-01-claude-r2", "review_round", "claude"),
                     # The failed checkpoint enters the full-suite fixer path,
                     # including delta review before fresh whole-artifact looks.
-                    ("slice_impl-01-codex-r8", "fix_findings", "codex"),
-                    ("slice_impl-01-codex-r9", "delta_review", "codex"),
-                    ("slice_impl-01-codex-r10", "review_round", "codex"),
+                    ("slice_impl-01-codex-r7", "fix_findings", "codex"),
+                    ("slice_impl-01-codex-r8", "delta_review", "codex"),
+                    ("slice_impl-01-codex-r9", "review_round", "codex"),
                     ("slice_impl-01-claude-r3", "review_round", "claude"),
                 ],
             )
@@ -711,14 +707,14 @@ class TestHappyLifecycle(DriverTestCase):
                              "skeleton-codex-r1")
             self.assertEqual(fixes["skeleton-codex-r5"]["source_round_id"],
                              "skeleton-claude-r1")
-            self.assertEqual(fixes["skeleton-codex-r8"]["source_round_id"],
+            self.assertEqual(fixes["skeleton-codex-r7"]["source_round_id"],
                              "skeleton-claude-r2")
             self.assertEqual(fixes["slice_impl-01-codex-r2"]["source_round_id"],
                              "slice_impl-01-codex-r1")
             self.assertEqual(fixes["slice_impl-01-codex-r5"]["source_round_id"],
                              "slice_impl-01-claude-r1")
             self.assertTrue(
-                fixes["slice_impl-01-codex-r8"]["source_round_id"].startswith(
+                fixes["slice_impl-01-codex-r7"]["source_round_id"].startswith(
                     "suite-checkpoint:"
                 )
             )
@@ -733,7 +729,7 @@ class TestHappyLifecycle(DriverTestCase):
                         self.assertNotIn("disposition", f)
             self.assertEqual(
                 [f["id"] for f in
-                 fixes["slice_impl-01-codex-r8"]["result"]["findings"]],
+                 fixes["slice_impl-01-codex-r7"]["result"]["findings"]],
                 [queued["id"]],
             )
 
@@ -745,6 +741,16 @@ class TestHappyLifecycle(DriverTestCase):
                 self.assertIsNone(last["invalidated"])
                 self.assertEqual(len(unit["seals"]), 1)
                 self.assertEqual(unit["seals"][0]["halves"], {})
+
+            self.assertEqual(
+                skeleton["seals"][0]["reviews"],
+                ["skeleton-codex-r4", "skeleton-codex-r6", "skeleton-claude-r3"],
+            )
+            # The later checkpoint repair superseded the phase-two chain.
+            self.assertEqual(
+                impl["seals"][0]["reviews"],
+                ["slice_impl-01-codex-r9", "slice_impl-01-claude-r3"],
+            )
 
             self.assertIsNotNone(impl["closed_record"])
             self.assertEqual(impl["closed_record"]["slice_id"], 1)

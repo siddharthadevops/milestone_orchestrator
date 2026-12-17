@@ -199,7 +199,7 @@ def _registry_block(registry):
         lines.append(
             "- [%s] (%s, %s) %s :: %s%s"
             % (
-                _oneline(e["id"], ID_CLIP),
+                _oneline(e["id"], contracts.REJECTION_ID_MAX),
                 _oneline(e.get("unit"), ID_CLIP),
                 e.get("severity"),
                 _oneline(e.get("summary"), SUMMARY_CLIP),
@@ -217,6 +217,8 @@ def _debt_block(debt):
         return ""
     lines = [
         "DEFERRED DEBT (settled for this unit; do NOT re-report or fix)",
+        "Leave each entry settled unless NEW evidence raises the impact"
+        if any(d.get("damage_basis") for d in debt) else
         "Leave each entry settled unless NEW evidence raises correction risk",
         "above its recorded rating; then contest it: reference its id in your",
         "finding's `contests.rejection_id` with the new evidence, and report",
@@ -233,10 +235,11 @@ def _debt_block(debt):
     for entry in shown:
         rating = entry.get("drift_damage") or entry.get("drift_risk") or "?"
         lines.append(
-            "- [%s] (%s; correction=%s) %s"
+            "- [%s] (%s; %s=%s) %s"
             % (
                 _oneline(entry.get("id"), ID_CLIP),
                 _oneline(entry.get("severity"), ID_CLIP),
+                "consequences" if entry.get("damage_basis") else "correction",
                 _oneline(rating, ID_CLIP),
                 _oneline(entry.get("summary"), SUMMARY_CLIP),
             )
@@ -2170,11 +2173,27 @@ def finding_evidence_instruction(kind):
     }
 
 
+def implementation_obligations_instruction():
+    """Keep planned future work distinct from a current defect."""
+    return {
+        "text": [
+            "Check the obligations of this implementation part.",
+            "Leave work explicitly assigned to a later slice or delegated part",
+            "to that owner. Its absence alone is not a finding. If rejecting",
+            "a finding on that basis, cite the owner and plan evidence.",
+            "A later slice cannot excuse broken behavior required now.",
+        ],
+        "variables": [],
+    }
+
+
 def review_contests_instruction(contestable_ids):
     """Current references only, including for already-installed prompt sets."""
     return {
         "text": [
             "CONTEST REFERENCES",
+            "For unfixed_consequences ratings, contest with new evidence of",
+            "greater harm, regardless of how easy the correction would be.",
             "Only cite the current adjudicated rejection or active debt IDs listed below.",
             "An ID found only in historical records or raw outputs is not contestable:",
             "report the finding with contests: null instead.",
@@ -2319,28 +2338,41 @@ TWO_AXIS_BLOCK = (
 )
 
 
+def implementation_damage_section():
+    """Bind the meaning of implementation damage even on older prompt sets."""
+    return {
+        "id": "implementation_damage",
+        "variables": [],
+        "text": [
+            "IMPLEMENTATION DAMAGE",
+            "This rule overrides any earlier damage rubric and output example.",
+            "Rate drift_damage by the actual consequences of leaving this finding",
+            "unfixed in use. Ignore repair cost, ease of correction and rework.",
+            "Keep drift_risk separate. Low probability never reduces damage.",
+            "Use low for minor inconvenience, medium for bounded noncritical harm,",
+            "and high or xhigh for serious harm according to its extent.",
+            "Explain the affected behavior and its consequences in reason.",
+            'Alongside both ratings, return "damage_basis": "unfixed_consequences".',
+        ],
+    }
+
+
 def build_reclassify(family, workspace, finding, artifact, unit_kind=None,
                      amendments=None, project_context=None,
                      builder_desc=None, gap_backstop=False,
                      two_axis=False, raising_family=None):
-    """Opposite-family RATER of one finding's implementation-drift risk.
-
-    Deliberately not a yes/no decision: asked "is it safe?", a worker
-    systematically answers no (conceding risk costs it nothing; ruling
-    risk out feels like signing). Asked for a graded rating with no
-    decision attached, it stays calibrated. The driver compares the
-    rating against the run's p3_defer_max_risk threshold. The independent
-    doc/implementation severity floors choose which findings are rated; the
-    rating question is the same at any severity.
-
-    Reform-only calibration (the reform's central bargain, encoded in
-    the judge — operator, 2026-07-09): builder_desc names WHO actually
-    builds on the artifact (the run's real acts, not a generic agent),
-    and gap_backstop tells the rater the builders have the mandatory
-    stop-report-repair exit — so under-specification is self-revealing
-    (the builder hits it and returns the doc for repair) while a fact
-    stated WRONG is silently trusted and built on. Legacy and
-    profile-less runs pass neither: their prompts stay byte-identical."""
+    """Rate implementation consequences or documentation drift independently."""
+    if unit_kind == "slice_impl":
+        return (
+            _header(contracts.KIND_RECLASSIFY, family, workspace)
+            + _amendments_block(amendments)
+            + _project_context_block(project_context)
+            + "REPORT ONLY. Rate this P3 finding against %s. Do not edit.\n"
+            % artifact
+            + json.dumps(finding, ensure_ascii=False, sort_keys=True) + "\n"
+            + RECLASSIFY_CONTRACT_TWO_AXIS
+            + "\n".join(implementation_damage_section()["text"]) + "\n"
+        )
     return (
         _header(contracts.KIND_RECLASSIFY, family, workspace)
         + "\nTASK: rate ONE finding's drift risk. REPORT ONLY — you edit\n"

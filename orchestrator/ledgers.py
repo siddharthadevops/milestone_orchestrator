@@ -293,11 +293,16 @@ def render_review_log(state):
                 )
             elif deterministic:
                 verification = _seal_verification_text(state, seal)
+                coverage = (
+                    "the first reviewer approved the initial version and "
+                    "subsequent diffs, and the second approved the final version"
+                    if seal.get("sequential") else
+                    "every configured family was clean or debt-clean on the "
+                    "same current bytes"
+                )
                 lines.append(
-                    "- deterministic result: every configured family was "
-                    "clean or debt-clean on the same current bytes; %s; no "
-                    "extra reviewer was called"
-                    % verification
+                    "- deterministic result: %s; %s; no extra reviewer was called"
+                    % (coverage, verification)
                 )
                 if seal.get("reviews"):
                     lines.append(
@@ -404,6 +409,11 @@ def render_closure(state, unit):
         {},
     )
     verification = _seal_verification_text(state, seal)
+    coverage = (
+        "first full review and accepted diffs, final full review"
+        if seal.get("sequential") else
+        "every family clean or debt-clean on the same bytes"
+    )
     return (
         _GENERATED
         + "# Closure — slice %s (%s)\n\n"
@@ -412,8 +422,7 @@ def render_closure(state, unit):
         + "- rounds: %s\n" % closed.get("rounds")
         + "- review completion records: %s\n" % closed.get("seal_attempts")
         + "- gate commit: %s\n" % (unit.get("gate_commit") or "(this commit)")
-        + "- review state: effectively clean (every family clean or "
-        "debt-clean on the same bytes; %s)\n" % verification
+        + "- review state: effectively clean (%s; %s)\n" % (coverage, verification)
     )
 
 

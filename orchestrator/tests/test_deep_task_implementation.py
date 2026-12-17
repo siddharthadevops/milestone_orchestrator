@@ -19,7 +19,6 @@ from orchestrator.tests import test_deep_task_documentation as deep_tests
 from orchestrator.tests import test_reviewed_task_api as reviewed_tests
 from orchestrator.tests import test_task_api as api_tests
 from orchestrator.tests.test_driver_mock import append_file, finding, fix_ok, triaged
-from orchestrator.tests.test_p3_debt import reclassify
 
 
 class _PausingImplementationStore(deep_tests._PausingResultStore):
@@ -486,7 +485,6 @@ class DeepTaskImplementationTest(unittest.TestCase):
                     )
                 ]),
             ),
-            reclassify(False, "claude"),
             reviewed_tests.step(
                 contracts.KIND_FIX_FINDINGS,
                 fix_ok([

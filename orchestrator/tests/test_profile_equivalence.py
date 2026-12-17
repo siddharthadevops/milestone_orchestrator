@@ -60,11 +60,11 @@ NONDET_FIELDS = frozenset({
     # Opaque hashes cover generated workspace bytes, including timestamps
     # and git ids already classified above. Their semantics are tested in
     # same-workspace seal regressions; hashes from two repos cannot match.
-    "review_evidence_fingerprint", "evidence_fingerprint",
+    "review_evidence_fingerprint", "evidence_fingerprint", "fix_input", "fix_output",
     # git object ids — different repos, different shas
     "sha", "wip_sha", "gate_sha", "gate_commit", "commit", "parent", "head",
     "tree", "accepted_revision", "candidate_before", "candidate_after",
-    "delta_base_revision",
+    "delta_base_revision", "fix_base_tree",
     # The staffing session the run binds: a store-assigned opaque id, so two
     # equivalent runs necessarily hold different ones. WHAT it selects is
     # compared through the staffing the calls actually ran on.
@@ -102,20 +102,21 @@ _GENERATED_TASK_ID_RE = re.compile(
 
 
 def _normalize_task_ids(obj):
-    """Canonicalize generated task ids while preserving their linkage.
+    """Canonicalize generated task and call ids while preserving their linkage.
 
     Separate equivalent runs allocate different UUIDs. Replacing each UUID by
     its encounter-order alias keeps repeated and cross-record references
     comparable instead of dropping the identity field from the gate.
     """
     aliases = {}
+    verification = "Complete milestone verification "
 
     def normalize(value):
         if isinstance(value, dict):
             result = {}
             for key, member in value.items():
                 if (
-                    key in ("task_id", "reviewed_task_id")
+                    key in ("task_id", "reviewed_task_id", "call_id")
                     and isinstance(member, str)
                     and _GENERATED_TASK_ID_RE.fullmatch(member)
                 ):
@@ -123,6 +124,11 @@ def _normalize_task_ids(obj):
                         member, "<TASK-%d>" % (len(aliases) + 1)
                     )
                     result[key] = alias
+                elif (key == "message" and isinstance(member, str)
+                      and member.startswith(verification)):
+                    # The gate message echoes the previously recorded task.
+                    task_id = member[len(verification):]
+                    result[key] = verification + aliases.get(task_id, task_id)
                 else:
                     result[key] = normalize(member)
             return result
@@ -316,6 +322,21 @@ class EquivalenceMachineryTest(unittest.TestCase):
              "logical_duration_s": 9.4, "sha": "bbb", "findings": 0}
         self.assertEqual(_diffs(_strip(a), _strip(b)), [])
 
+    def test_equivalence_normalizes_phase_two_repository_evidence(self):
+        def unit(before, after, tree):
+            return {"rounds": [
+                {"kind": "fix_findings", "fix_input": before,
+                 "fix_output": after, "fix_base_tree": tree},
+                {"kind": "delta_review", "phase_two_base": "skeleton-claude-r1"},
+            ]}
+
+        plain = unit("input-a", "output-a", "tree-a")
+        legacy = unit("input-b", "output-b", "tree-b")
+        self.assertEqual(_diffs(_strip(plain), _strip(legacy)), [])
+        # The link to the reviewed round must still agree across repositories.
+        legacy["rounds"][1]["phase_two_base"] = "skeleton-claude-r2"
+        self.assertTrue(_diffs(_strip(plain), _strip(legacy)))
+
     def test_non_excluded_field_still_compared(self):
         # A field that merely LOOKS incidental but is not on the list must
         # still be compared — the list is closed.
@@ -327,20 +348,22 @@ class EquivalenceMachineryTest(unittest.TestCase):
         first = "11111111-1111-4111-8111-111111111111"
         second = "22222222-2222-4222-8222-222222222222"
         third = "33333333-3333-4333-8333-333333333333"
-        linked = [{"task_id": first}, {"task_id": first}]
-        equivalent = [{"task_id": second}, {"task_id": second}]
-        broken = [{"task_id": second}, {"task_id": third}]
-        self.assertEqual(
-            _diffs(
-                _normalize_task_ids(linked),
-                _normalize_task_ids(equivalent),
-            ),
-            [],
-        )
-        self.assertTrue(_diffs(
-            _normalize_task_ids(linked),
-            _normalize_task_ids(broken),
-        ))
+        for key in ("task_id", "call_id"):
+            with self.subTest(key=key):
+                linked = _normalize_task_ids([{key: first}, {key: first}])
+                equivalent = _normalize_task_ids([{key: second}, {key: second}])
+                broken = _normalize_task_ids([{key: second}, {key: third}])
+                self.assertEqual(linked, equivalent)
+                self.assertNotEqual(linked, broken)
+
+        def gate(task, cited):
+            return _normalize_task_ids([
+                {"task_id": task},
+                {"message": "Complete milestone verification " + cited},
+            ])
+
+        self.assertEqual(gate(first, first), gate(second, second))
+        self.assertNotEqual(gate(first, first), gate(second, third))
 
     def test_structural_mismatch_is_caught(self):
         self.assertTrue(_diffs({"a": 1}, {"a": 1, "b": 2}))

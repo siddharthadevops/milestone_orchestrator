@@ -204,8 +204,10 @@ class ReviewContestsDriverTest(DriverTestCase):
                         "docs/skeleton.md", "\nThe first responder path is now covered.\n",
                     )),
                 step("delta_review", report("delta_review"), family="codex"),
-                step("review_round", report("review_round", [stale]), family="codex"),
-                step("review_round", report("review_round", [corrected]), family="codex"),
+                # After the first family checks the fix, the second family
+                # resumes full review and owns its contract correction.
+                step("review_round", report("review_round", [stale]), family="claude"),
+                step("review_round", report("review_round", [corrected]), family="claude"),
                 step("fix_findings", fix_ok([
                     triaged("F3", "fixed", severity="P1"),
                 ], files_changed=["docs/skeleton.md"]), family="codex",

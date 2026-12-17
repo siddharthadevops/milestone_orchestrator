@@ -1,4 +1,4 @@
-"""A unit seals when every family is effectively clean on current bytes."""
+"""A unit seals with full reviews and any required first-family deltas."""
 
 import os
 import tempfile
@@ -157,7 +157,7 @@ class SealPredicateDriverTest(unittest.TestCase):
         self.assertEqual(len(satisfied[0]["reviews"]), 2)
         self.assertEqual(sk["seals"][0]["halves"], {})
 
-    def test_changed_bytes_restart_both_reviewers_from_family_zero(self):
+    def test_second_family_fix_keeps_first_approval_with_reviewed_delta(self):
         from orchestrator.tests.test_driver_mock import fix_ok, triaged
         script = [
             step("draft_skeleton",
@@ -181,7 +181,6 @@ class SealPredicateDriverTest(unittest.TestCase):
                      canonical_skeleton_document() + "\nFixed real gap.\n",
                  )),
             step("delta_review", report("delta_review"), family="codex"),
-            step("review_round", report("review_round"), family="codex"),
             step("review_round", report("review_round"), family="claude"),
         ]
         state, driver = self._drive(self._config("strict"), script)
@@ -194,13 +193,14 @@ class SealPredicateDriverTest(unittest.TestCase):
         ]
         self.assertEqual(
             [r["family"] for r in reviews],
-            ["codex", "claude", "codex", "claude"],
+            ["codex", "claude", "claude"],
         )
         satisfied = [
             e for e in state["events"] if e["type"] == "seal_satisfied"
         ][0]
         self.assertEqual(
-            satisfied["reviews"], [reviews[-2]["id"], reviews[-1]["id"]]
+            satisfied["reviews"], [reviews[0]["id"], sk["rounds"][3]["id"],
+                                   reviews[-1]["id"]]
         )
 
     def test_documentation_does_not_run_configured_full_suite(self):

@@ -452,11 +452,60 @@ class ReviewedTaskOrderingTest(unittest.TestCase):
         self.assertEqual(resolved["producer"]["task_executor"], "agent_call")
         self.assertEqual(resolved["review_breadth"], "double")
         self.assertFalse(resolved["same_family_second_look"])
+        self.assertEqual(resolved["impl_reclassify_from"], "P3")
+        self.assertEqual(resolved["p3_defer_max_risk"], "medium")
         for name in (
-            "impl_reclassify_from", "max_rounds_per_family", "max_fix_loops",
+            "max_rounds_per_family", "max_fix_loops",
             "delta_full_review_after_fixes", "implementation_size_control",
         ):
             self.assertEqual(resolved[name], defaults[name])
+
+    def test_explicit_implementation_policy_matches_admitted_execution_policy(self):
+        for kind in ("implement", "complete_verification", "deep_task"):
+            with self.subTest(kind=kind):
+                order = self._reviewed_order(self._repo(kind), kind)
+                overrides = {"impl_reclassify_from": "P1", "p3_defer_max_risk": "low"}
+                if kind == "deep_task":
+                    order["task_executor"] = kind
+                    order["configuration"] = {
+                        "documentation": {"p3_defer_max_risk": "low"},
+                        "implementation": overrides,
+                    }
+                else:
+                    order["configuration"].update(overrides)
+                status, body = self.request("POST", "/api/tasks", order)
+                self.assertEqual(status, 201, body)
+                admitted = body["task"]
+                policy = admitted["order"]["configuration"]
+                if kind == "deep_task":
+                    self.assertEqual(policy["documentation"]["p3_defer_max_risk"], "low")
+                    policy = policy["implementation"]
+                self.assertEqual(policy["impl_reclassify_from"], "P3")
+                self.assertEqual(policy["p3_defer_max_risk"], "medium")
+                if kind != "deep_task":
+                    path = task_api.ensure_reviewed_state(self.home, admitted, self._config())
+                    driver = drv.Driver(path, runner=runners.MockRunner([]))
+                    actual = driver._worker_result_policy(driver.state["units"][-1])
+                    self.assertEqual(actual["defer_scope"], ["P3"])
+                    self.assertEqual(actual["p3_defer_max_risk"], policy["p3_defer_max_risk"])
+
+    def test_old_frozen_implementation_policy_reopens_without_rewriting(self):
+        path = init_state(self.directory("old-review"), self._config())
+        state = st.load(path)
+        state["milestone"]["slices"] = [{"id": 1, "title": "impl"}]
+        state["units"][0]["status"] = st.U_SEALED
+        st.ensure_next_unit(state)["status"] = st.U_SEALED
+        unit = st.ensure_next_unit(state)
+        old = dict(tasks.resolve_reviewed_policy("implement"),
+                   impl_reclassify_from="P1", p3_defer_max_risk="low")
+        unit["reviewed_policy"] = copy.deepcopy(old)
+        st.save(path, state)
+        driver = drv.Driver(path, runner=runners.MockRunner([]))
+        self.assertEqual(driver.reviewed_work.configure(unit, old), old)
+        self.assertEqual(driver._worker_result_policy(unit)["defer_scope"], ["P3"])
+        self.assertEqual(st.load(path)["units"][-1]["reviewed_policy"], old)
+        with self.assertRaises(tasks.TaskRequestError):
+            driver.reviewed_work.configure(unit, dict(old, impl_reclassify_from="disabled"))
 
     def test_invalid_policy_access_paths_git_and_busy_tree_refuse_before_admission(self):
         workspace = self._repo("refusals")

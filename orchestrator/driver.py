@@ -211,18 +211,11 @@ DEFAULT_CONFIG = {
     # stops for the operator (the same gap bouncing = a real stall, not
     # convergence). Amnesty on resume, like the other convergence caps.
     "max_gap_repairs": 3,
-    # Classification floors include that severity and every less-severe one:
-    # P2 => P2+P3; P1 => P1+P2+P3. Full and delta reviews consume the same
-    # per-phase floor. A refused/failed rating retains the finding for fixing.
+    # Documentation uses the selected floor and threshold. Implementation
+    # only considers P3 with low or medium consequences if left unfixed.
     "doc_reclassify_from": "P2",
-    "impl_reclassify_from": "P1",
+    "impl_reclassify_from": "P3",
     "p3_reclassify_debt": True,
-    # Deferral threshold over the reclassifier's drift-risk rating
-    # (low|medium|high|xhigh): an eligible finding defers at/below this.
-    # The worker only RATES; this config makes the decision — set per
-    # project by the operator's cost-of-being-wrong: storage/contract
-    # work (Life/Spanner) -> "low"; UI shell work (chat components) ->
-    # "medium". high/xhigh are never sensible thresholds.
     "p3_defer_max_risk": "low",
     # Reform runs: a goal LONGER than this (chars) is not inlined into
     # the skeleton-phase prompts — it rides as the generated goal.md
@@ -595,7 +588,7 @@ class ReviewedWorkLifecycle(object):
                 task_kind, policy, defaults=defaults
             )
         if existing is not None:
-            if existing != checked:
+            if tasks.effective_debt_policy(existing) != checked:
                 raise tasks.TaskRequestError(
                     tasks.INVALID_TASK_REQUEST,
                     "reviewed policy is already frozen for %s" % unit_key,
@@ -1766,7 +1759,8 @@ class Driver(object):
         try:
             with open(path, "rb") as fh:
                 raw = fh.read()
-            current = "file %s" % hashlib.sha256(raw).hexdigest()
+                mode = runners.snapshot_mode_suffix(fh)
+            current = "file %s%s" % (hashlib.sha256(raw).hexdigest(), mode)
             if current != snapshot_value:
                 return snapshot_value
             text = raw.decode("utf-8")
@@ -1784,9 +1778,9 @@ class Driver(object):
         operator_bytes = json.dumps(
             [before, after], ensure_ascii=True, separators=(",", ":")
         ).encode("utf-8")
-        return "index-operator-sha256:%s" % hashlib.sha256(
-            operator_bytes
-        ).hexdigest()
+        return "index-operator-sha256:%s%s" % (
+            hashlib.sha256(operator_bytes).hexdigest(), mode
+        )
 
     def _matching_suite_verification(
         self, unit, cadence, fingerprint, configured_commands
@@ -1901,6 +1895,15 @@ class Driver(object):
         """Bind approvals to immutable review inputs, not episode authority."""
         if snapshot is None:
             snapshot = self._snapshot()
+        # A tracked file removed or replaced by a directory leaves a
+        # temporary marker until Git stages it. Its children have their
+        # own entries. Keep the separately tracked ignore surfaces.
+        mode, entries = snapshot
+        if mode == "git":
+            snapshot = mode, {
+                path: value for path, value in entries.items()
+                if value not in ("missing", "dir") or path.startswith("(ignore surface) ")
+            }
         payload = json.dumps(
             {
                 "candidate": self._candidate_fingerprint(snapshot),
@@ -2529,6 +2532,10 @@ class Driver(object):
                 adjudication_ids=(
                     sorted(st.registry_ids(self.state))
                     if kind == contracts.KIND_FIX_FINDINGS else ()
+                ),
+                implementation_rating=(
+                    kind == contracts.KIND_RECLASSIFY
+                    and self._review_unit_kind(unit) == st.UNIT_SLICE_IMPL
                 ),
                 contestable_ids=(
                     st.registry_ids(self.state) | st.debt_ids(self.state)
@@ -3608,7 +3615,12 @@ class Driver(object):
         calls = list(marker.get("pending_calls") or [])
         calls.append(self._busy_call(marker))
         deduped = []
-        seen_ids = set()
+        # A later judgment can persist earlier ratings while the unfinished
+        # parent still keeps their call IDs in the nested busy marker.
+        seen_ids = {
+            e["call_id"] for e in self.state["events"]
+            if e.get("type") == "reclassify_recorded" and e.get("call_id")
+        }
         for call in calls:
             if not isinstance(call, dict):
                 continue
@@ -5055,28 +5067,23 @@ class Driver(object):
         )
         if threshold not in contracts.DRIFT_RISK_LEVELS:
             threshold = "low"
-        floor_name = (
-            "impl_reclassify_from"
-            if unit["kind"] in (
-                st.UNIT_SLICE_IMPL,
-                st.UNIT_MILESTONE_VERIFICATION,
+        if self._review_unit_kind(unit) == st.UNIT_SLICE_IMPL:
+            floor = reviewed.get("impl_reclassify_from")
+            defer_scope = (
+                list(interpreter.impl_defer_scope(self.state))
+                if floor is None else [] if floor == "disabled" else ["P3"]
             )
-            else "doc_reclassify_from"
-        )
-        floor = reviewed.get(floor_name)
-        if floor is None:
-            defer_scope = list(interpreter.defer_scope_for(
-                self.state,
-                st.UNIT_SLICE_IMPL
-                if unit["kind"] == st.UNIT_MILESTONE_VERIFICATION
-                else unit["kind"],
-            ))
-        elif floor == "disabled":
-            defer_scope = []
+            threshold = "medium"
         else:
-            defer_scope = list(
-                contracts.SEVERITIES[contracts.SEVERITIES.index(floor):]
-            )
+            floor = reviewed.get("doc_reclassify_from")
+            if floor is None:
+                defer_scope = list(interpreter.doc_defer_scope(self.state))
+            elif floor == "disabled":
+                defer_scope = []
+            else:
+                defer_scope = list(
+                    contracts.SEVERITIES[contracts.SEVERITIES.index(floor):]
+                )
         same_family_second_look = bool(
             reviewed.get("review_breadth") == "single"
             and reviewed.get("same_family_second_look")
@@ -5128,6 +5135,10 @@ class Driver(object):
                 "Worker task has malformed frozen result policy"
             )
         checked = copy.deepcopy(frozen)
+        # A retained task can disable assessment but cannot widen eligibility.
+        if self._review_unit_kind(unit) == st.UNIT_SLICE_IMPL:
+            checked["defer_scope"] = ["P3"] if "P3" in scope else []
+            checked["p3_defer_max_risk"] = "medium"
         checked.setdefault("same_family_second_look", False)
         return checked
 
@@ -6251,7 +6262,7 @@ class Driver(object):
             return None, result, raw_path
         raw_path = (
             self._save_raw_noclobber(raw_name, result.text)
-            if kind in contracts.REPORT_KINDS
+            if kind in contracts.REPORT_KINDS or kind == contracts.KIND_RECLASSIFY
             else self._save_raw(raw_name, result.text)
         )
         actual_family, _actual_model, _actual_effort = self._result_identity(
@@ -12508,6 +12519,13 @@ class Driver(object):
             result,
             brainstorming_no_implementation_finding_id,
         )
+        fix_evidence = {}
+        if unit.get("family_index") == 1 and pre_worktree_tree is not None:
+            fix_evidence = {
+                "fix_input": self._review_evidence_fingerprint(unit, fix_workspace_before),
+                "fix_output": self._review_evidence_fingerprint(unit, post_guard_snapshot),
+                "fix_base_tree": pre_worktree_tree,
+            }
         st.record_round(
             self.state,
             unit,
@@ -12535,6 +12553,7 @@ class Driver(object):
             meta={
                 "source_round_id": source.get("source_round_id"),
                 "queued": copy.deepcopy(unit.get("fix_queue") or []),
+                **fix_evidence,
                 **(
                     {"delta_base_revision": pre_head}
                     if pre_head is not None else {}
@@ -12798,11 +12817,28 @@ class Driver(object):
         return_to = source.get("return_to") or st.U_PRE_REVIEW_VERIFY
         fixer_family = None
         delta_base_revision = None
+        last_fix = {}
         for round_info in reversed(unit["rounds"]):
             if round_info["kind"] == contracts.KIND_FIX_FINDINGS:
+                last_fix = round_info
                 fixer_family = round_info["family"]
                 delta_base_revision = round_info.get("delta_base_revision")
                 break
+        # A phase-two fix, including retries, is reviewed against the last
+        # full review's exact revision. A fixer can itself create commits.
+        phase_two = None
+        delta_family = fixer_family
+        if (checkpoint_source and not provisional
+                and unit.get("family_index") == 1
+                and not self._active_worker_task(unit, contracts.KIND_DELTA_REVIEW)):
+            try:
+                families = self._review_families(unit)
+            except staffing.StaffingConditionError as exc:
+                self._fail_staffing(exc, episode_unit=unit)
+            phase_two = st.second_phase_base(unit, families)
+            if phase_two:
+                delta_base_revision = phase_two["delta_base_revision"]
+                delta_family = families[0]
         if delta_base_revision is None:
             try:
                 delta_base_revision = gitops.head_full_sha(self.workspace)
@@ -12819,6 +12855,14 @@ class Driver(object):
             delta = gitops.worktree_diff(
                 self.workspace, base_revision=delta_base_revision
             )
+            # The last fix can undo an earlier patch, or claim work while
+            # leaving that patch untouched. Its own pre-call tree includes
+            # any uncommitted changes and Git modes such as chmod +x.
+            last_delta = delta
+            if phase_two:
+                last_delta = gitops.worktree_diff(
+                    self.workspace, base_revision=last_fix["fix_base_tree"]
+                )
         except gitops.GitError as exc:
             st.fail_run(self.state, "git diff failed: %s" % exc, unit=unit)
             self._save()
@@ -12845,8 +12889,8 @@ class Driver(object):
                     empty_delta_reason,
                     provisional,
                 )
-            # An all-rejections episode leaves no delta: nothing to amend.
-            # But the fixer's claims must agree with that: a 'fixed'
+        if not last_delta.strip():
+            # The fixer's claims must agree with that: a 'fixed'
             # disposition, a non-empty files_changed, or a prevention edit
             # with an EMPTY worktree delta means the fixer reported work it
             # never did — a phantom fix would close the finding unfixed,
@@ -12856,6 +12900,13 @@ class Driver(object):
             # so the prevention edit must structurally exist).
             claims = self._phantom_edit_claims(unit)
             if claims:
+                st.append_event(
+                    self.state,
+                    "phantom_fix_discarded" if unit.get("phantom_retried")
+                    else "phantom_fix_retry",
+                    unit=st.unit_key(unit), round=last_fix["id"],
+                    claims="; ".join(claims)[:300],
+                )
                 if not unit.get("phantom_retried"):
                     # First offense: the phantom round stays on the record
                     # (invalid evidence) but does not kill the run —
@@ -12863,12 +12914,6 @@ class Driver(object):
                     # like the JSON repair retry. A second phantom is a
                     # typed failure whose resume restores to FIXING.
                     unit["phantom_retried"] = True
-                    st.append_event(
-                        self.state,
-                        "phantom_fix_retry",
-                        unit=st.unit_key(unit),
-                        claims="; ".join(claims)[:300],
-                    )
                     st.transition_unit(
                         self.state, unit, st.U_FIXING,
                         reason="phantom fix (claims with empty delta); "
@@ -12886,6 +12931,7 @@ class Driver(object):
                 )
                 self._save()
                 raise StopStep("fixer claimed edits with an empty delta")
+        if not delta.strip():
             unit.pop("phantom_retried", None)
             unit["fix_queue"] = []
             unit["fix_source"] = None
@@ -12912,6 +12958,7 @@ class Driver(object):
         fix_number = 1 + dirty_deltas
         if (not provisional
                 and checkpoint_source
+                and not phase_two
                 and checkpoint_after
                 and fix_number >= checkpoint_after):
             # The fifth fix has already incorporated the previous delta's
@@ -12968,10 +13015,10 @@ class Driver(object):
                 family,
                 delta_model,
                 delta_effort,
-            ) = self._delta_review_staffing(unit, fixer_family)
+            ) = self._delta_review_staffing(unit, delta_family)
         else:
             family, delta_model, delta_effort = self._delta_review_profile(
-                fixer_family
+                delta_family
             )
         active_task = self._active_worker_task(
             unit, contracts.KIND_DELTA_REVIEW
@@ -13011,6 +13058,8 @@ class Driver(object):
         )
         self._activate_worker_episode_authority(authority)
         raw_name = "%s-delta%d" % (st.unit_key(unit), n_delta)
+        if phase_two:
+            delta_fingerprint = self._review_evidence_fingerprint(unit)
         output, result, raw_path = self._report_call(
             unit,
             family,
@@ -13095,53 +13144,22 @@ class Driver(object):
             if delta_task_id is not None else None
         )
         result_policy = self._worker_task_result_policy(delta_task, unit)
-        defer_scope = tuple(result_policy["defer_scope"])
-        deferred = []
-        fix_findings = list(findings)
-        if (
-            not provisional
-            and findings
-            and result_policy["p3_reclassify_debt"]
-            and defer_scope
-        ):
-            candidates = [
-                (finding, family)
-                for finding in findings
-                if finding.get("severity") in defer_scope
-                and not finding.get("contests")
-            ]
-            if candidates:
-                source_round = "%s-%s-r%d" % (
-                    st.unit_key(unit),
-                    family,
-                    len(st.family_rounds(unit, family)) + 1,
-                )
-                deferred, retained = self._partition_defer_candidates(
-                    unit,
-                    candidates,
-                    source_round=source_round,
-                    parent_call=(
-                        contracts.KIND_DELTA_REVIEW, family, result
-                    ),
-                    defer_threshold=result_policy["p3_defer_max_risk"],
-                    gap_backstop=result_policy["gap_backstop"],
-                    same_family_second_look=result_policy[
-                        "same_family_second_look"
-                    ],
-                    call_preparation=call_preparation,
-                )
-                retained_ids = {
-                    finding.get("id") for finding, _family in retained
-                }
-                fix_findings = [
-                    finding
-                    for finding in findings
-                    if (
-                        finding.get("severity") not in defer_scope
-                        or finding.get("id") in retained_ids
-                    )
-                ]
+        if provisional:
+            deferred, fix_findings = [], findings
+        else:
+            deferred, fix_findings = self._partition_review_findings(
+                unit, findings, family, contracts.KIND_DELTA_REVIEW,
+                result, result_policy, call_preparation,
+            )
         round_meta = {"model": delta_model, "effort": delta_effort}
+        if (phase_two and not fix_findings and family == delta_family
+                and delta_fingerprint == last_fix["fix_output"]
+                and phase_two.get("review_scope") == self._implementation_scope(unit)):
+            round_meta.update(
+                phase_two_base=phase_two["id"],
+                delta_base_revision=delta_base_revision,
+                evidence_fingerprint=delta_fingerprint,
+            )
         if deferred and not fix_findings:
             round_meta["deferred_clean"] = True
         rec = st.record_round(
@@ -13233,9 +13251,16 @@ class Driver(object):
             st.append_event(
                 self.state, "amended", unit=st.unit_key(unit), sha=sha
             )
-            st.restart_reviews_after_candidate_change(
-                self.state, unit, "accepted delta changed bytes"
-            )
+            if (rec.get("phase_two_base")
+                    and self._review_evidence_fingerprint(unit) == delta_fingerprint):
+                # Keep the first full approval and the actual delta evidence.
+                # The second family still owes a full review on these bytes.
+                unit["review_evidence_fingerprint"] = delta_fingerprint
+                unit["rounds_amnesty"] = len(unit["rounds"])
+            else:
+                st.restart_reviews_after_candidate_change(
+                    self.state, unit, "accepted delta changed bytes"
+                )
             return_to = st.U_PRE_REVIEW_VERIFY
             unit["fix_queue"] = []
             unit["fix_source"] = None
@@ -13274,7 +13299,7 @@ class Driver(object):
         )
 
     def _complete_seal_from_reviews(self, unit, verification_event=None):
-        """Seal deterministically from current whole-artifact reviews."""
+        """Seal with whole reviews and any required first-family diffs."""
         current_fingerprint = self._review_evidence_fingerprint(unit)
         verification_only = (
             self.reviewed_work._is_complete_verification(unit)
@@ -13330,7 +13355,7 @@ class Driver(object):
             self.state,
             unit,
             st.U_SEALED,
-            reason="all reviewers effectively clean on current bytes",
+            reason="review evidence covers the current candidate",
         )
         return "%s sealed from reviews %s" % (
             st.unit_key(unit), ", ".join(cite)
@@ -13652,6 +13677,35 @@ class Driver(object):
             self._save()
         self._clear_busy()
 
+    def _partition_review_findings(
+        self, unit, findings, family, kind, result, policy, call_preparation
+    ):
+        """Keep every finding except those explicitly deferred in this report."""
+        candidates = [
+            (finding, family) for finding in findings
+            if finding["severity"] in policy["defer_scope"]
+            and not finding.get("contests")
+        ]
+        if not candidates or not policy["p3_reclassify_debt"]:
+            return [], findings
+        source_round = "%s-%s-r%d" % (
+            st.unit_key(unit), family, len(st.family_rounds(unit, family)) + 1
+        )
+        deferred, retained = self._partition_defer_candidates(
+            unit, candidates, source_round=source_round,
+            parent_call=(kind, family, result),
+            defer_threshold=policy["p3_defer_max_risk"],
+            gap_backstop=policy["gap_backstop"],
+            same_family_second_look=policy["same_family_second_look"],
+            call_preparation=call_preparation,
+        )
+        # Worker IDs are unique inside one report. A contest skips assessment
+        # and must still reach correction alongside any retained candidates.
+        deferred_ids = {f["id"] for f, _ in candidates} - {
+            f["id"] for f, _ in retained
+        }
+        return deferred, [f for f in findings if f["id"] not in deferred_ids]
+
     def _partition_defer_candidates(
         self,
         unit,
@@ -13683,8 +13737,14 @@ class Driver(object):
         )
         if threshold not in levels:
             threshold = "low"
+        implementation = self._review_unit_kind(unit) == st.UNIT_SLICE_IMPL
+        if implementation:
+            threshold = "medium"
         try:
             for finding, raising_family in items:
+                if implementation and finding["severity"] != "P3":
+                    retained.append((finding, raising_family))
+                    continue
                 rater_dispatch = None
                 try:
                     if self.model_profiles_home is not None:
@@ -13741,8 +13801,10 @@ class Driver(object):
                     )
                     raise
                 defer_ok, reason = False, "reclassification unavailable"
+                raw_path = None
                 risk = None
                 damage = None
+                basis = {}
                 duration_s = None
                 logical_duration_s = None
                 token_usage = None
@@ -13784,11 +13846,6 @@ class Driver(object):
                             "blocked nested reclassification",
                         )
                         raise
-                    # Reform runs: the rater judges for the run's REAL
-                    # builders and knows their stop-report-repair exit —
-                    # the reform's bargain (tolerate more in docs BECAUSE
-                    # the builder can come back), encoded in the judge.
-                    # Legacy/profile-less prompts stay byte-identical.
                     builder_desc = None
                     effective_gap_backstop = (
                         bool(gap_backstop)
@@ -13866,7 +13923,8 @@ class Driver(object):
                                 effort=effective_effort,
                                 validate_opts=(
                                     {"require_drift_damage": True}
-                                    if effective_gap_backstop else None
+                                    if implementation or effective_gap_backstop
+                                    else None
                                 ),
                                 dispatch_resolver=resolve_rater,
                                 prepare_call=call_preparation.judgment(
@@ -13904,34 +13962,39 @@ class Driver(object):
                         )
                         logical_duration_s = self._call_accounting(result)[0]
                         if output.get("status") == "ok":
-                            # The worker only RATES; the deterministic
-                            # decision is this comparison against the
-                            # run's threshold. Reform runs rate TWO axes
-                            # and the decision gates on DAMAGE (operator,
-                            # 2026-07-09: probability and damage decide
-                            # differently — a self-revealing cheap defect
-                            # defers even at high probability; a
-                            # destructive one is fixed however unlikely).
-                            # Legacy keeps the single-axis risk gate.
                             risk = output.get("drift_risk")
                             damage = output.get("drift_damage")
                             reason = str(output.get("reason") or "")[:300]
-                            gate = damage if effective_gap_backstop else risk
-                            defer_ok = (
-                                gate in levels
-                                and levels.index(gate)
-                                <= levels.index(threshold)
-                            )
+                            if implementation:
+                                # Older ratings price the correction and cannot
+                                # authorize a new implementation deferral.
+                                basis["damage_basis"] = output.get("damage_basis")
+                                defer_ok = (
+                                    basis["damage_basis"] == "unfixed_consequences"
+                                    and damage in ("low", "medium")
+                                )
+                            else:
+                                gate = damage if effective_gap_backstop else risk
+                                defer_ok = (
+                                    gate in levels
+                                    and levels.index(gate) <= levels.index(threshold)
+                                )
                         else:
                             reason = "reclassifier blocked"
                     except _NoIndependentReclassifier as exc:
                         self._clear_busy()
                         reason = str(exc)
+                finding_id = "%s-%s" % (raising_family, finding["id"])
+                if defer_ok:
+                    finding_id = st.next_debt_id(self.state, unit, finding_id, debt)
                 st.append_event(
                     self.state, "reclassify_recorded",
                     unit=st.unit_key(unit),
+                    call_id=(self._matching_busy_call(
+                        kind=contracts.KIND_RECLASSIFY
+                    ).get("call_id") if result is not None else None),
                     source_round=source_round,
-                    finding_id="%s-%s" % (raising_family, finding.get("id")),
+                    finding_id=finding_id, raw_path=raw_path, **basis,
                     reclassifier=opp, drift_risk=risk,
                     drift_damage=damage, threshold=threshold,
                     defer_ok=defer_ok, reason=reason,
@@ -13949,7 +14012,8 @@ class Driver(object):
                 )
                 if defer_ok:
                     debt.append({
-                        "id": "%s-%s" % (raising_family, finding["id"]),
+                        "id": finding_id,
+                        **basis,
                         "severity": finding.get("severity", "P3"),
                         "summary": finding.get("summary", ""),
                         "raised_by": raising_family,
@@ -14202,53 +14266,23 @@ class Driver(object):
             if review_task_id is not None else None
         )
         result_policy = self._worker_task_result_policy(review_task, unit)
-        # The admitted task freezes the per-phase classification floor.
-        # Candidates are rated independently: one retained finding must not
-        # drag accepted debt into the fix queue with it.
-        defer_scope = tuple(result_policy["defer_scope"])
-        deferred = []
-        fix_findings = list(findings)
-        if (findings
-                and result_policy["p3_reclassify_debt"]
-                and defer_scope):
-            candidates = [
-                (f, family) for f in findings
-                if f.get("severity") in defer_scope
-                # A contest is evidence-backed escalation of something
-                # already dispatched once; re-deferring it would loop the
-                # same issue through debt forever. Contests always fix.
-                and not f.get("contests")
-            ]
-            if candidates:
-                source_round = "%s-%s-r%d" % (
-                    st.unit_key(unit), family,
-                    len(st.family_rounds(unit, family)) + 1,
-                )
-                deferred, retained = self._partition_defer_candidates(
-                    unit,
-                    candidates,
-                    source_round=source_round,
-                    parent_call=(
-                        contracts.KIND_REVIEW_ROUND, family, result
-                    ),
-                    defer_threshold=result_policy["p3_defer_max_risk"],
-                    gap_backstop=result_policy["gap_backstop"],
-                    same_family_second_look=result_policy[
-                        "same_family_second_look"
-                    ],
-                    call_preparation=call_preparation,
-                )
-                retained_ids = {f.get("id") for f, _family in retained}
-                fix_findings = [
-                    f for f in findings
-                    if (f.get("severity") not in defer_scope
-                        or f.get("id") in retained_ids)
-                ]
+        deferred, fix_findings = self._partition_review_findings(
+            unit, findings, family, contracts.KIND_REVIEW_ROUND,
+            result, result_policy, call_preparation,
+        )
         round_meta = {
             "model": review_model,
             "effort": review_effort,
             "evidence_fingerprint": evidence_fingerprint,
         }
+        # Only a clean Git baseline that still matches the reviewed input
+        # can anchor a subsequent diff. Otherwise keep full re-review.
+        if (fix_findings and unit.get("family_index") == 1
+                and gitops.enabled(self.config)
+                and gitops.repository_clean(self.workspace)
+                and self._review_evidence_fingerprint(unit) == evidence_fingerprint):
+            round_meta["delta_base_revision"] = gitops.head_full_sha(self.workspace)
+            round_meta["review_scope"] = self._implementation_scope(unit)
         if deferred and not fix_findings:
             round_meta["deferred_clean"] = True
         rec = st.record_round(

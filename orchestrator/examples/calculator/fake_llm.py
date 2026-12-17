@@ -13,17 +13,17 @@ separation model (reviewers report only; a fixer triages):
     codex round 1 reports a missing-non-goals finding -> fixer fixes it ->
     delta review clean -> amend -> codex round 2 clean -> claude round 1
     reports an "ambiguous goal wording" finding -> fixer REJECTS it directly
-    with a prevention edit -> claude round 2 stubbornly
+    with a prevention edit -> codex delta clean -> claude round 2 stubbornly
     re-raises the same complaint without contests -> fixer kills it by
     pointer (rejected_adjudicated) -> claude round 3
     clean -> deterministic seal from the current reviews -> gate.
   slice note: both reviews clean on the same bytes -> deterministic seal.
   implementation:
-    deliberate div bug -> verification fails -> fixer repairs it (delta
-    review + amend) -> codex round 1 reports a docstring finding -> fixer
-    fixes -> reviews restart at codex -> claude reports a missing README ->
-    fixer writes it -> reviews restart at codex again -> both clean on the
-    same bytes -> deterministic seal -> gate -> milestone closes.
+    codex reports a docstring finding -> fixer adds the docstring and
+    repairs the deliberate div bug -> delta clean -> codex clean ->
+    claude reports a missing README -> fixer writes it -> codex reviews
+    the diff -> claude reviews the final implementation -> deterministic
+    seal and final verification -> milestone closes.
 """
 
 import argparse
@@ -381,12 +381,15 @@ def respond(kind, family, workspace, count, prompt):
         return report(kind, [])  # every fix delta in this scenario is green
 
     if kind == "reclassify":
-        return ok(
+        rating = ok(
             kind,
             drift_risk="high",
             drift_damage="high",
             reason="the scripted finding changes required calculator behavior",
         )
+        if '"damage_basis": "unfixed_consequences"' in prompt:
+            rating["damage_basis"] = "unfixed_consequences"
+        return rating
 
     # ---- the fixer -------------------------------------------------------
     if kind == "fix_findings":

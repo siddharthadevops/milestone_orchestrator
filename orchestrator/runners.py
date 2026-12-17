@@ -22,6 +22,7 @@ import math
 import os
 import queue
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
@@ -3860,15 +3861,21 @@ def _readlink_quiet(path):
         return "?"
 
 
+def snapshot_mode_suffix(fh):
+    """Include the executable bit Git tracks. Keep ordinary file hashes stable."""
+    return " +x" if os.fstat(fh.fileno()).st_mode & stat.S_IXUSR else ""
+
+
 def _hash_file(path):
     h = hashlib.sha256()
     try:
         with open(path, "rb") as fh:
+            mode = snapshot_mode_suffix(fh)
             for chunk in iter(lambda: fh.read(65536), b""):
                 h.update(chunk)
     except OSError:
         return "unreadable"
-    return "file %s" % h.hexdigest()
+    return "file %s%s" % (h.hexdigest(), mode)
 
 
 def _walk_entries(workspace, root, exclude, entries, skip=None):
@@ -3919,7 +3926,7 @@ def snapshot_workspace(
 
     Two universes:
     - paths=None (git-disabled runs): raw filesystem walk. Every entry
-      contributes: file contents, directories (a new empty directory is
+      contributes: file contents and executable bit, directories (a new empty directory is
       detected), symlink targets (a new or retargeted symlink, broken or
       not, is detected), and unreadable files (recorded as existing even
       though their content cannot be hashed).

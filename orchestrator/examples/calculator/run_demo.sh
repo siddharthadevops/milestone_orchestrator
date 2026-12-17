@@ -13,8 +13,8 @@ CFG="$WORK/.demo-config.json"
 cat > "$CFG" <<EOF
 {
   "commands": {
-    "codex":  ["python3", "$HERE/fake_llm.py", "--workspace", "{workspace}"],
-    "claude": ["python3", "$HERE/fake_llm.py", "--workspace", "{workspace}"]
+    "codex":  ["python3", "$HERE/fake_llm.py", "--workspace", "{workspace}", "--family", "codex"],
+    "claude": ["python3", "$HERE/fake_llm.py", "--workspace", "{workspace}", "--family", "claude"]
   },
   "timeouts": {"codex": 60, "claude": 60},
   "verification": ["python3 run_checks.py"],

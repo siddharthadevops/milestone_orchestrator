@@ -330,6 +330,7 @@ class TestPhantomFixEmptyDelta(DriverTestCase):
             # pointer could be injected into any later prompt.
             state = st.load(path)
             self.assertEqual(state["milestone"]["status"], st.M_FAILED)
+            self.assertEqual(st.registry_ids(state), set())
 
     def test_pure_rejection_episode_still_closes_green(self):
         """The legitimate empty-delta case: direct rejection, no edits."""

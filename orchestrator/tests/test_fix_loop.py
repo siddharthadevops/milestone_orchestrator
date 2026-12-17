@@ -34,6 +34,7 @@ from orchestrator import state as st
 from orchestrator.tests.test_driver_mock import (
     DriverTestCase,
     append_file,
+    canonical_skeleton_document,
     finding,
     fix_ok,
     init_state,
@@ -42,6 +43,7 @@ from orchestrator.tests.test_driver_mock import (
     report,
     skeleton_script,
     step,
+    suite_checkpoint_step,
     triaged,
     write_file,
 )
@@ -61,10 +63,10 @@ def init_final_impl_state(workspace, config):
     """
     path = init_state(workspace, config)
     os.makedirs(os.path.join(workspace, "docs"), exist_ok=True)
-    write_file("docs/skeleton.md", "# Skeleton\n")(workspace)
+    write_file("docs/skeleton.md", canonical_skeleton_document())(workspace)
     write_file("docs/slice-01.md", "# Slice 01\n")(workspace)
     state = st.load(path)
-    state["milestone"]["slices"] = [{"id": 1, "title": "Core"}]
+    state["milestone"]["slices"] = [{"id": 1, "title": "Calculator core"}]
     skeleton = state["units"][0]
     skeleton["artifact"] = "docs/skeleton.md"
     skeleton["status"] = st.U_SEALED
@@ -111,9 +113,7 @@ class TestFixLoopSameEpisode(DriverTestCase):
                     side_effect=append_file("docs/skeleton.md", "\nfixed\n"),
                 ),
                 step("delta_review", report("delta_review"), family="codex"),
-                # The old reviews belong to the obsolete candidate.  Even
-                # with a one-round cap, both families get one fresh look.
-                step("review_round", report("review_round"), family="codex"),
+                # The delta covers Codex. Claude gets a fresh round budget.
                 step("review_round", report("review_round"), family="claude"),
             ])
             driver = drv.Driver(path, runner=mock)
@@ -129,7 +129,7 @@ class TestFixLoopSameEpisode(DriverTestCase):
                     for call in mock.calls
                     if call[1] == "review_round"
                 ],
-                ["codex", "claude", "codex", "claude"],
+                ["codex", "claude", "claude"],
             )
 
     def test_dirty_delta_loops_then_restarts_reviews_from_codex(self):
@@ -257,7 +257,69 @@ class TestFixLoopSameEpisode(DriverTestCase):
 
 
 class TestDeltaFullReviewCheckpoint(DriverTestCase):
-    def test_second_fix_skips_delta_and_restarts_reviews_from_codex(self):
+    def test_phase_one_can_still_checkpoint_instead_of_reviewing_delta(self):
+        with tempfile.TemporaryDirectory(prefix="orch-checkpoint-") as ws:
+            path = init_state(ws, make_config(delta_full_review_after_fixes=1))
+            mock = runners.MockRunner([
+                draft_step(),
+                step("review_round", report("review_round", [
+                    finding("F1", "first defect")]), family="codex"),
+                step("fix_findings", fix_ok(
+                    [triaged("F1", "fixed")], files_changed=["docs/skeleton.md"]),
+                    family="codex", side_effect=append_file("docs/skeleton.md", "\nfix\n")),
+                step("review_round", report("review_round"), family="codex"),
+                step("review_round", report("review_round"), family="claude"),
+            ])
+            driver = drv.Driver(path, runner=mock)
+            self.step_until(driver, lambda s: s["units"][0]["status"] == st.U_SEALED)
+            self.assertEqual(mock.script, [])
+            self.assertEqual([e["review_family"] for e in driver.state["events"]
+                              if e["type"] == "delta_checkpoint"], ["codex"])
+
+    def test_two_claude_fixes_survive_restart_with_codex_diffs_and_final_claude(self):
+        with tempfile.TemporaryDirectory(prefix="orch-sequential-") as ws:
+            cfg = make_config(acts={"fixer": "claude"}, verification=["true"],
+                              delta_full_review_after_fixes=1)
+            path = init_final_impl_state(ws, cfg)
+            script = [implement_step(), step(
+                "review_round", report("review_round"), family="codex")]
+            for name in ("first", "second"):
+                script.extend([
+                    step("review_round", report("review_round", [
+                        finding(name, name, severity="P2")]), family="claude"),
+                    step("fix_findings", fix_ok(
+                        [triaged(name, "fixed", severity="P2")],
+                        files_changed=["core.txt"]),
+                        family="claude", side_effect=append_file("core.txt", name+"\n")),
+                    step("delta_review", report("delta_review"), family="codex"),
+                ])
+            script.append(step("review_round", report("review_round"), family="claude"))
+            script.append(suite_checkpoint_step("true"))
+            runner = runners.MockRunner(script)
+            driver = drv.Driver(path, runner=runner)
+            self.step_until(driver, lambda s: len(s["units"][-1]["rounds"]) == 4)
+            unit = st.load(path)["units"][-1]
+            self.assertEqual(unit["family_index"], 1)
+            self.assertFalse(st.can_open_seal(driver.state, unit))
+            driver = drv.Driver(path, runner=runner)
+            self.step_until(driver, lambda s: s["units"][2]["status"] == st.U_SEALED)
+            self.assertEqual(runner.script, [])
+            unit = st.load(path)["units"][2]
+            seal = unit["seals"][-1]
+            self.assertTrue(seal["sequential"])
+            rounds = unit["rounds"]
+            self.assertEqual(seal["reviews"], [rounds[i]["id"] for i in (0, 3, 6, 7)])
+            for i in (3, 6):
+                self.assertEqual(rounds[i]["phase_two_base"], rounds[i-2]["id"])
+                self.assertEqual(rounds[i]["delta_base_revision"],
+                                 rounds[i-2]["delta_base_revision"])
+                self.assertEqual(rounds[i]["evidence_fingerprint"],
+                                 rounds[i+1]["evidence_fingerprint"])
+            self.assertFalse(st.can_open_seal(driver.state, unit, ["claude", "codex"]))
+            rounds[3]["invalidated"] = "untrusted delta"
+            self.assertFalse(st.can_open_seal(driver.state, unit))
+
+    def test_phase_two_cannot_skip_the_first_reviewers_cumulative_delta(self):
         self.assertEqual(drv.DEFAULT_CONFIG["delta_full_review_after_fixes"], 5)
         with tempfile.TemporaryDirectory(prefix="orch-mock-") as ws:
             path = init_state(
@@ -296,9 +358,7 @@ class TestDeltaFullReviewCheckpoint(DriverTestCase):
                     family="codex",
                     side_effect=append_file("docs/skeleton.md", "\nfix2\n"),
                 ),
-                # No second delta call: fix #2 is amended and the changed
-                # candidate is reviewed afresh from the first family.
-                step("review_round", report("review_round"), family="codex"),
+                step("delta_review", report("delta_review"), family="codex"),
                 step("review_round", report("review_round"), family="claude"),
             ])
             driver = drv.Driver(path, runner=mock)
@@ -329,34 +389,163 @@ class TestDeltaFullReviewCheckpoint(DriverTestCase):
                 [
                     "draft_skeleton", "review_round", "review_round",
                     "fix_findings", "delta_review", "fix_findings",
-                    "review_round", "review_round",
+                    "delta_review", "review_round",
                 ],
             )
             self.assertEqual(
                 [call[0] for call in mock.calls if call[1] == "review_round"],
-                ["codex", "claude", "codex", "claude"],
+                ["codex", "claude", "claude"],
             )
             deltas = [
                 round_ for round_ in unit["rounds"]
                 if round_["kind"] == "delta_review"
             ]
-            self.assertEqual(len(deltas), 1)
+            self.assertEqual(len(deltas), 2)
             self.assertEqual(len(deltas[0]["result"]["findings"]), 1)
+            self.assertNotIn(deltas[0]["id"], unit["seals"][-1]["reviews"])
+            self.assertIn(deltas[1]["id"], unit["seals"][-1]["reviews"])
             checkpoint = [
                 event for event in state["events"]
                 if event["type"] == "delta_checkpoint"
             ]
-            self.assertEqual(len(checkpoint), 1)
-            self.assertEqual(checkpoint[0]["fixes"], 2)
-            self.assertEqual(checkpoint[0]["dirty_deltas"], 1)
-            self.assertEqual(
-                checkpoint[0]["return_to"], st.U_PRE_REVIEW_VERIFY
-            )
-            self.assertEqual(checkpoint[0]["review_family"], "codex")
+            self.assertEqual(checkpoint, [])
             self.assertEqual(
                 len([e for e in state["events"] if e["type"] == "amended"]),
                 1,
             )
+
+
+class TestPhaseTwoCorrections(DriverTestCase):
+    def _after_fix(self, edit, *, dirty_retry=False):
+        workspace = tempfile.TemporaryDirectory(prefix="orch-phase-two-")
+        self.addCleanup(workspace.cleanup)
+        self.ws = workspace.name
+        self.path = init_final_impl_state(self.ws, make_config(verification=["true"]))
+        script = [
+            implement_step(),
+            step("review_round", report("review_round"), family="codex"),
+            step("review_round", report("review_round", [
+                finding("F1", "later defect", severity="P2")]), family="claude"),
+        ]
+        if dirty_retry:
+            script.extend([
+                step("fix_findings", fix_ok(
+                    [triaged("F1", "fixed", severity="P2")],
+                    files_changed=["core.txt"]),
+                    side_effect=append_file("core.txt", "first fix\n")),
+                step("delta_review", report("delta_review", [
+                    finding("D1", "regression", severity="P2")]), family="codex"),
+            ])
+        script.append(step("fix_findings", fix_ok(
+            [triaged("D1" if dirty_retry else "F1",
+                     "fixed" if edit else "rejected", severity="P2")],
+            files_changed=["core.txt"] if edit else []), side_effect=edit))
+        runner = runners.MockRunner(script)
+        driver = drv.Driver(self.path, runner=runner)
+        self.step_until(driver, lambda s: not runner.script)
+        unit = st.load(self.path)["units"][-1]
+        self.assertEqual(unit["status"], st.U_DELTA_REVIEW)
+        if dirty_retry:
+            # The first delta dispatch checkpointed the first fix into Git.
+            self.assertNotEqual(unit["rounds"][-1]["delta_base_revision"],
+                                unit["rounds"][1]["delta_base_revision"])
+
+    def test_phase_two_retry_rejects_phantom_edit_after_committed_delta(self):
+        self._after_fix(lambda ws: None, dirty_retry=True)
+        runner = runners.MockRunner([
+            step("delta_review", report("delta_review"), family="codex"),
+        ])
+        drv.Driver(self.path, runner=runner).step()
+        unit = st.load(self.path)["units"][-1]
+        self.assertEqual(unit["status"], st.U_FIXING)
+        self.assertTrue(unit["phantom_retried"])
+        self.assertEqual(runner.calls, [])
+
+    def test_phase_two_revert_is_a_real_fixer_edit(self):
+        self._after_fix(write_file("core.txt", "implemented\n"), dirty_retry=True)
+        runner = runners.MockRunner([
+            step("review_round", report("review_round"), family="claude"),
+            suite_checkpoint_step("true"),
+        ])
+        driver = drv.Driver(self.path, runner=runner)
+        driver.step()
+        self.assertFalse(any(e["type"] == "phantom_fix_retry"
+                             for e in driver.state["events"]))
+        self.step_until(driver, lambda s: s["units"][2]["status"] == st.U_SEALED)
+        self.assertEqual(runner.script, [])
+
+    def test_unrelated_edit_after_phase_two_fixer_restarts_full_reviews(self):
+        self._after_fix(None)  # Rejection without any fixer edit.
+        write_file("unrelated.txt", "independent change\n")(self.ws)
+        runner = runners.MockRunner([
+            step("delta_review", report("delta_review"), family="codex"),
+            step("review_round", report("review_round"), family="codex"),
+            step("review_round", report("review_round"), family="claude"),
+            suite_checkpoint_step("true"),
+        ])
+        driver = drv.Driver(self.path, runner=runner)
+        self.step_until(driver, lambda s: s["units"][2]["status"] == st.U_SEALED)
+        unit = st.load(self.path)["units"][2]
+        self.assertEqual(unit["seals"][-1]["reviews"],
+                         [r["id"] for r in unit["rounds"][-2:]])
+
+    def test_phase_two_unstaged_deletion_preserves_accepted_delta(self):
+        self._after_fix(lambda ws: os.remove(os.path.join(ws, "core.txt")))
+        self._finish_sequential_review()
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "core.txt")))
+
+    def test_phase_two_file_to_directory_preserves_accepted_delta(self):
+        def replace_file(ws):
+            os.remove(os.path.join(ws, "core.txt"))
+            write_file("core.txt/data/result.txt", "fixed\n")(ws)
+
+        self._after_fix(replace_file)
+        self._finish_sequential_review()
+        self.assertTrue(os.path.isfile(os.path.join(self.ws, "core.txt/data/result.txt")))
+
+    def _finish_sequential_review(self):
+        runner = runners.MockRunner([
+            step("delta_review", report("delta_review"), family="codex"),
+            step("review_round", report("review_round"), family="claude"),
+            suite_checkpoint_step("true"),
+        ])
+        driver = drv.Driver(self.path, runner=runner)
+        self.step_until(driver, lambda s: s["units"][2]["status"] == st.U_SEALED)
+        unit = st.load(self.path)["units"][2]
+        self.assertTrue(unit["seals"][-1]["sequential"])
+
+    def test_phase_two_mode_change_after_approval_invalidates_seal(self):
+        self._after_fix(lambda ws: os.chmod(os.path.join(ws, "core.txt"), 0o755))
+        checkpoint = suite_checkpoint_step("true")
+        checkpoint["side_effect"] = lambda ws: os.chmod(
+            os.path.join(ws, "core.txt"), 0o644
+        )
+        runner = runners.MockRunner([
+            step("delta_review", report("delta_review"), family="codex"),
+            step("review_round", report("review_round"), family="claude"),
+            checkpoint,
+            step("review_round", report("review_round"), family="codex"),
+            step("review_round", report("review_round"), family="claude"),
+        ])
+        driver = drv.Driver(self.path, runner=runner)
+        self.step_until(driver, lambda s: s["units"][2]["status"] == st.U_SEALED)
+        self.assertEqual(runner.script, [])
+        unit = st.load(self.path)["units"][2]
+        self.assertEqual(unit["seals"][-1]["reviews"],
+                         [r["id"] for r in unit["rounds"][-2:]])
+
+    def test_phase_two_mode_only_fix_still_requires_a_delta(self):
+        self._after_fix(lambda ws: os.chmod(os.path.join(ws, "core.txt"), 0o755))
+        runner = runners.MockRunner([
+            step("delta_review", report("delta_review"), family="codex"),
+        ])
+        driver = drv.Driver(self.path, runner=runner)
+        driver.step()
+        unit = st.load(self.path)["units"][-1]
+        self.assertEqual(runner.script, [])
+        self.assertEqual(unit["family_index"], 1)
+        self.assertEqual(unit["rounds"][-1]["phase_two_base"], unit["rounds"][1]["id"])
+
 
 # ---------------------------------------------------------------------------
 # (c) fix-loop cap
@@ -429,7 +618,6 @@ class TestRejectionRegistry(DriverTestCase):
                      side_effect=append_file("docs/skeleton.md",
                                              "\nNote: floats supported.\n")),
                 step("delta_review", report("delta_review"), family="codex"),
-                step("review_round", report("review_round"), family="codex"),
                 # A later round re-raises WITH the registry id and genuinely
                 # new evidence: passes validation, reaches the fixer.
                 step("review_round",
@@ -448,7 +636,6 @@ class TestRejectionRegistry(DriverTestCase):
                      side_effect=append_file("docs/skeleton.md",
                                              "\nParser fixed for floats.\n")),
                 step("delta_review", report("delta_review"), family="codex"),
-                step("review_round", report("review_round"), family="codex"),
                 step("review_round", report("review_round"), family="claude"),
             ])
             driver = drv.Driver(path, runner=mock)
@@ -525,7 +712,7 @@ class TestActsResolution(DriverTestCase):
         self.assertEqual(mock.script, [])
         return mock
 
-    def test_delta_uses_fixer_family_and_its_review_profile(self):
+    def test_delta_uses_fixer_in_phase_one_and_first_reviewer_in_phase_two(self):
         acts = {
             "fixer": "opposite",
             # This scenario fixes a skeleton, which runs `skeletoner`; mirror
@@ -562,7 +749,6 @@ class TestActsResolution(DriverTestCase):
                      family="codex",
                      side_effect=append_file("docs/skeleton.md", "\nfix2\n")),
                 step("delta_review", report("delta_review"), family="codex"),
-                step("review_round", report("review_round"), family="codex"),
                 step("review_round", report("review_round"), family="claude"),
             ])
             fix_delta_calls = [(c[1], c[0]) for c in mock.calls

@@ -90,6 +90,86 @@ assert.equal(planPosition({slices: [{id: 30}, {id: 24}], current_unit: 'slice_do
              units: [{unit: 'slice_doc-24', slice_id: 24}]}), 2);
 """, functions=("currentWorkplace", "planPosition"))
 
+    def test_delta_only_implementation_debt_has_panel_history_and_detail_link(self):
+        self.javascript(r"""
+const shortKind = kind => kind;
+const WORK_KINDS = {fix_findings: 1};
+const unit = 'slice_impl-01';
+const rounds = [
+  {id: 'full', kind: 'review_round', family: 'claude', findings: 1, severity: 'P2'},
+  {id: 'fix', kind: 'fix_findings', family: 'codex', findings: 1},
+  {id: 'delta', kind: 'delta_review', family: 'codex', findings: 1, deferred_clean: true},
+  {id: 'final', kind: 'review_round', family: 'claude', findings: 0},
+];
+const rating = {source_round: 'delta', finding_id: 'codex-D1', reclassifier: 'codex',
+                drift_damage: 'low', defer_ok: true, duration_s: 7};
+const html = unitHistory({unit, rounds, reclassify: [rating]}, {}, false);
+assert.match(html, /round:delta.*debt-clean.*classify.*codex-D1.*DEBT · low.*round:final/s);
+assert.equal(html.split("showStory('debt:slice_impl-01')").length - 1, 2);
+const both = unitHistory({unit, rounds, reclassify: [rating,
+  {...rating, source_round: 'full', finding_id: 'claude-R1', defer_ok: false}]}, {}, false);
+assert.match(both, /round:full.*claude-R1.*round:fix.*round:delta.*codex-D1.*round:final/s);
+assert.equal(both.split("showStory('debt:slice_impl-01')").length - 1, 4);
+
+// Task histories may start with a delta. Group the work once, then show
+// each decision, including reopened debt and findings retained for fixing.
+const reclassify = [{...rating, requeued: true},
+  {...rating, finding_id: 'codex-D2', defer_ok: false, drift_damage: 'high'}];
+const task = unitHistory({unit, rounds: [{...rounds[2], deferred_clean: false,
+                         findings: 2}], reclassify}, {}, false, 'task-1');
+assert.equal(task.split("showStory('debt:slice_impl-01', 'task-1')").length - 1, 3);
+assert.match(task, /classify · F2 · 14.*debt reopened.*kept · dmg high/s);
+
+const selected = 'run-1', urls = [], nodes = {storyTitle: {}, storyBody: {}, story: {showModal(){}}};
+const document = {getElementById: id => nodes[id]};
+const api = async url => {
+  urls.push(url);
+  return {story: 'debt', unit, debt: [{id: 'codex-D1', reason: 'Small impact'}]};
+};
+(async () => {
+  await showStory('debt:' + unit);
+  assert.match(nodes.storyBody.innerHTML, /codex-D1.*Small impact/s);
+  await showStory('debt:' + unit, 'task-1');
+  assert.deepEqual(urls, ['/api/runs/run-1/story?item=debt%3Aslice_impl-01',
+                          '/api/tasks/task-1/story?item=debt%3Aslice_impl-01']);
+})().catch(err => {console.error(err); process.exitCode = 1;});
+""", functions=("unitHistory", "docChip", "roundChip", "sevClass", "fmtDur",
+                "evidenceTaskArg", "reclassifyChip", "reclassifyWorkChip",
+                "reclassifyHistoryChips", "showStory"))
+
+    def test_resumed_partial_assessment_panel_distinguishes_unaccepted_work(self):
+        self.javascript(r"""
+const shortKind = kind => kind;
+const WORK_KINDS = {fix_findings: 1};
+const unit = 'skeleton';
+const rounds = [{id: 'retry', at: '03', kind: 'review_round', family: 'codex',
+                 findings: 1, deferred_clean: true}];
+const rating = {finding_id: 'codex-F1', reclassifier: 'claude', drift_damage: 'low',
+                defer_ok: true, duration_s: 7};
+const orphan = {...rating, at: '01', source_round: null, provisional_round: 'retry',
+                unaccepted: true, requeued: false, reason: 'Abandoned wording'};
+const reopened = {...rating, at: '02', source_round: 'retry', unaccepted: false,
+                  requeued: true, reason: 'Accepted icon'};
+const reclassify = [orphan, reopened];
+const html = unitHistory({unit, rounds, reclassify}, {}, false);
+assert.match(html, /classify · 7.*unaccepted.*round:retry.*classify · 7.*debt reopened/s);
+assert.doesNotMatch(html, /DEBT ·|kept ·|classify · F2/);
+assert.equal(html.split("showStory('debt:skeleton')").length - 1, 4);
+const selected = 'run-1', nodes = {storyTitle: {}, storyBody: {}, story: {showModal(){}}};
+const document = {getElementById: id => nodes[id]};
+const api = async () => ({story: 'debt', unit, debt: [], reclassify});
+(async () => {
+  await showStory('debt:' + unit);
+  const detail = nodes.storyBody.innerHTML;
+  assert.match(detail, /no deferred debt/);
+  assert.match(detail, /unaccepted[^<]*Abandoned wording/i);
+  assert.match(detail, /reopened[^<]*Accepted icon/);
+  assert.doesNotMatch(detail, /kept for the fixer|reopened[^<]*Abandoned wording/);
+})().catch(err => {console.error(err); process.exitCode = 1;});
+""", functions=("unitHistory", "docChip", "roundChip", "sevClass", "fmtDur",
+                "evidenceTaskArg", "reclassifyChip", "reclassifyWorkChip",
+                "reclassifyHistoryChips", "showStory"))
+
     def test_creativity_live_staffing_and_rigors_are_available_until_completion(self):
         self.javascript(r"""
 const task = record('creativity');

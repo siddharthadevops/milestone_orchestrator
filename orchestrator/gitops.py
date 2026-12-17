@@ -8,14 +8,11 @@ Two jobs, both structural:
 
 2. The amend discipline that powers the review/fix loop: each unit opens
    with a wip commit of its draft; every green fix episode AMENDS that
-   commit (one clean commit per unit, no patch stacking). Any changed bytes
-   restart whole-artifact review from the first family. Once every family is
-   clean or debt-clean on those same bytes and verification passes, the
+   commit (one clean commit per unit, no patch stacking). A second-phase
+   fix is reviewed from the recorded base revision. Once the review chain
+   covers the final candidate and required verification passes, the
    deterministic seal result finalizes the commit with the canonical gate
-   message. HEAD is therefore always "the last accepted state", and the
-   pending fix delta is exactly `git diff HEAD` (with intent-to-add so new
-   files show). Report-only phases run on a clean worktree, so a tampering
-   reviewer is both detectable AND revertible (restore_clean).
+   message. The pending fix delta includes new files and committed edits.
 
 `.orchestrator/` is force-ignored so runtime bookkeeping (state, raw worker
 outputs, fake counters) never pollutes diffs or gate commits.

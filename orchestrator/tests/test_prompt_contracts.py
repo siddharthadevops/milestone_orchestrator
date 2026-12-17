@@ -618,6 +618,7 @@ class PromptContractsTest(unittest.TestCase):
             shipped | {
                 prompt_contracts.NEED_RETHINK_SECTION_ID,
                 "questioner_readiness",
+                "implementation_damage",
             },
             set(prompt_contracts.REGISTERED_SECTIONS),
         )

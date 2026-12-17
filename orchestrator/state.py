@@ -24,6 +24,7 @@ checks. The complete suite runs only at milestone closure.
 
 import copy
 import contextlib
+from collections import Counter, defaultdict, deque
 from datetime import datetime
 import json
 import math
@@ -1182,7 +1183,7 @@ def advance_family_if_clean(state, unit, last_result, families=None):
 
     Families run in cycle order for one candidate — the run's `review`
     seats when the caller passes them, its configured order otherwise.
-    Accepted byte changes start a new cycle from the first one.
+    A covered second-phase correction keeps the second seat active.
     """
     from . import contracts
 
@@ -1242,13 +1243,67 @@ def can_open_seal(state, unit, families=None):
     ) is not None
 
 
+def _first_review_chain(rounds, families):
+    """Follow a full approval through the first reviewer's accepted diffs.
+
+    After a dirty delta the next diff still starts at the same reviewed
+    revision. Only the accepted cumulative diff needs a citation.
+    """
+    first, second = families
+    chain = []
+    base = None
+    expected = None
+    for r in rounds:
+        if r.get("invalidated"):
+            continue
+        if r["kind"] == "review_round":
+            if r["family"] == first:
+                chain = [r] if _round_effectively_clean(r) else []
+            base = r if r["family"] == second else None
+            expected = r.get("evidence_fingerprint")
+        elif base and r["kind"] == "fix_findings":
+            # Only recorded fixes may extend the first approval. This also
+            # checks the boundary between a dirty delta and the next fixer.
+            if not expected or r.get("fix_input") != expected or not r.get("fix_output"):
+                return [], None
+            expected = r["fix_output"]
+        elif r["kind"] == "delta_review" and r.get("phase_two_base"):
+            if not (chain and base and r["family"] == first
+                    and base["id"] == r["phase_two_base"]
+                    and base.get("delta_base_revision")
+                    and base["delta_base_revision"] == r.get("delta_base_revision")
+                    and base.get("evidence_fingerprint")
+                    and base["evidence_fingerprint"] == chain[-1].get("evidence_fingerprint")
+                    and r.get("evidence_fingerprint") == expected
+                    and _round_effectively_clean(r)):
+                return [], None
+            chain.append(r)
+            base = None
+    return chain, base
+
+
+def second_phase_base(unit, families):
+    """Return the second full report whose fixes can extend the first pass."""
+    if (unit.get("family_index") != 1 or len(families) != 2
+            or families[0] == families[1]):
+        return None
+    rounds = unit["rounds"][unit.get("review_cycle_start", 0):]
+    chain, base = _first_review_chain(rounds, families)
+    if (chain and base and not _round_effectively_clean(base)
+            and rounds[-1].get("fix_base_tree")
+            and base.get("delta_base_revision")
+            and base.get("evidence_fingerprint")
+            == chain[-1].get("evidence_fingerprint")
+            == unit.get("review_evidence_fingerprint")):
+        return base
+    return None
+
+
 def seal_predicate_reviews(unit, families, current_fingerprint=None):
     """The seal predicate over the ledger. Returns the list
-    of review-round ids that SATISFY it — every family's most recent
-    whole-artifact review is clean (or clean-with-deferred-debt) AND on the
-    CURRENT bytes and immutable execution plan — or None when it is not
-    satisfied (a family never reviewed in the current cycle, its latest look
-    is dirty, or its evidence fingerprint is stale).
+    of review ids that cover the current candidate. With two families the
+    first can cover later fixes by delta, followed by a full second review.
+    Unrelated changes still invalidate the entire cycle.
 
     New states persist ``review_cycle_start`` when accepted edits change the
     candidate. For an older state without that marker, retain the conservative
@@ -1265,6 +1320,17 @@ def seal_predicate_reviews(unit, families, current_fingerprint=None):
     if current_fingerprint is not None:
         if unit.get("review_evidence_fingerprint") != current_fingerprint:
             return None
+    cycle = rounds[cycle_start:]
+    if any(r.get("phase_two_base") for r in cycle):
+        if len(families) != 2 or families[0] == families[1]:
+            return None
+        chain, final = _first_review_chain(cycle, families)
+        if (not chain or not final or not _round_effectively_clean(final)
+                or not final.get("evidence_fingerprint")
+                or final["evidence_fingerprint"] != chain[-1].get("evidence_fingerprint")
+                or final["evidence_fingerprint"] != unit.get("review_evidence_fingerprint")):
+            return None
+        return [r["id"] for r in chain] + [final["id"]]
     cite = []
     for fam in families:
         revs = [
@@ -1311,6 +1377,9 @@ def record_seal_attempt(state, unit, halves, passed, invalidated=None,
     # their legacy verified status instead of relabelling them as "not due".
     if reviews is not None:
         rec["verification_event_seq"] = verification_event_seq
+        if any(r.get("phase_two_base") and r["id"] in reviews
+               for r in unit["rounds"]):
+            rec["sequential"] = True
     unit["seals"].append(rec)
     if reviews is None:
         # Compatibility path for a genuinely attempted historical seal
@@ -1620,7 +1689,7 @@ def maybe_close_milestone(state, current_verification=False):
 # Adjudication registry (milestone-global, derived from immutable rounds)
 
 
-def _overturned_rejections(state):
+def _overturned_rejections(state, discarded):
     """Registry ids whose adjudication was CONTESTED with new evidence and
     CONCEDED: the fixer disposed the contested re-raise 'fixed'. Derived
     from each fix round's recorded `queued` findings (which carry the
@@ -1630,7 +1699,7 @@ def _overturned_rejections(state):
     overturned = set()
     for unit in state["units"]:
         for rec in unit["rounds"]:
-            if rec["kind"] != "fix_findings":
+            if rec["kind"] != "fix_findings" or rec.get("id") in discarded:
                 continue
             contested = {
                 q.get("id"): (q.get("contests") or {}).get("rejection_id")
@@ -1647,7 +1716,7 @@ def _overturned_rejections(state):
     return overturned
 
 
-def adjudicated_rejections(state):
+def adjudicated_rejections(state, *, include_overturned=False):
     """Every rejected finding across ALL units, with stable ids.
 
     Entry id = "<source_round_id>/<finding_id>" where source_round_id is the
@@ -1655,12 +1724,18 @@ def adjudicated_rejections(state):
     Derived on demand from the append-only round records, so the registry
     survives the whole milestone by construction and can never disagree
     with history. Adjudications later overturned by a conceded contest
-    (_overturned_rejections) are excluded: they are no longer settled."""
-    overturned = _overturned_rejections(state)
+    (_overturned_rejections) remain reserved for identity checks but are
+    excluded by default because they are no longer settled."""
+    # A discarded attempt can neither establish nor overturn a rejection.
+    discarded = {
+        e["round"] for e in state.get("events", []) if e.get("round")
+        and e["type"] in ("phantom_fix_retry", "phantom_fix_discarded")
+    }
+    overturned = set() if include_overturned else _overturned_rejections(state, discarded)
     entries = []
     for unit in state["units"]:
-        for rec in unit["rounds"]:
-            if rec["kind"] != "fix_findings":
+        for rec in unit.get("rounds", []):
+            if rec["kind"] != "fix_findings" or rec.get("id") in discarded:
                 continue
             source = rec.get("source_round_id") or rec["id"]
             for f in rec["result"].get("findings", []):
@@ -1693,12 +1768,42 @@ def registry_ids(state):
 
 
 def contested_debt_refs(state):
-    """(unit_key, debt_id) pairs retired from active debt by a contest."""
-    return {
+    """One event per retired entry, even for historical duplicate IDs."""
+    return Counter(
         (e.get("unit"), e.get("debt_id"))
         for e in state.get("events", [])
         if e.get("type") == "debt_contested"
-    }
+    )
+
+
+def _reserved_finding_ids(state):
+    """Only unambiguous IDs can be cited across the entire milestone."""
+    ids = Counter(d["id"] for u in state["units"] for d in u.get("debt", []))
+    ids.update(e["id"] for e in adjudicated_rejections(state, include_overturned=True))
+    return ids
+
+
+def _debt_reference(unit_number, index, finding_id, duplicate):
+    """The compact fallback is in neither the family-id nor the round/id
+    namespace. Both array positions are immutable across cuts and resumes.
+    """
+    from . import contracts
+
+    if (duplicate or finding_id.startswith("debt:")
+            or len(finding_id) > contracts.FINDING_ID_MAX):
+        return "debt:%d:%d" % (unit_number, index + 1)
+    return finding_id
+
+
+def next_debt_id(state, unit, finding_id, pending=()):
+    """Reserve even retired IDs so a later report cannot revive old evidence."""
+    duplicate = finding_id in _reserved_finding_ids(state) or any(
+        item["id"] == finding_id for item in pending
+    )
+    return _debt_reference(
+        state["units"].index(unit) + 1, len(unit.get("debt", [])) + len(pending),
+        finding_id, duplicate,
+    )
 
 
 def debt_ids(state):
@@ -1713,9 +1818,8 @@ def debt_ids(state):
     Already-contested entries are excluded: they are re-opened, not
     settled, so there is nothing left to contest."""
     return {
-        entry["id"]
-        for unit in state["units"]
-        for entry in active_debt(state, unit)
+        entry["id"] for _, _, entry, reopened in _debt_records(state)
+        if not reopened
     }
 
 
@@ -1736,16 +1840,15 @@ def reopen_contested_debt(state, findings):
     reopened = []
     if not refs:
         return reopened
-    for unit in state["units"]:
-        for entry in active_debt(state, unit):
-            if entry["id"] in refs:
-                reopened.append(entry["id"])
-                append_event(
-                    state, "debt_contested",
-                    unit=unit_key(unit),
-                    debt_id=entry["id"],
-                    contested_by=refs[entry["id"]],
-                )
+    for unit, _, entry, retired in _debt_records(state):
+        if not retired and entry["id"] in refs:
+            reopened.append(entry["id"])
+            append_event(
+                state, "debt_contested",
+                unit=unit_key(unit),
+                debt_id=entry["id"],
+                contested_by=refs[entry["id"]],
+            )
     return reopened
 
 
@@ -1979,6 +2082,8 @@ def close_redoc_wave(state, anchor):
         }
         if verification_recorded:
             seal["verification_event_seq"] = verification_event_seq
+        if anchor_seal.get("sequential"):
+            seal["sequential"] = True
         unit["seals"].append(seal)
         transition_unit(
             state, unit, U_SEALED, reason="re-documentation wave reseal"
@@ -2050,15 +2155,18 @@ def record_debt(state, unit, entries, source, source_round_id):
     ledger for operator visibility and are never sent to the fixer.
     """
     unit.setdefault("debt", [])
+    ids = []
     for e in entries:
-        unit["debt"].append(dict(e))
+        debt_id = next_debt_id(state, unit, e["id"])
+        unit["debt"].append(dict(e, id=debt_id))
+        ids.append(debt_id)
     append_event(
         state, "debt_recorded",
         unit=unit_key(unit),
         source=source,
         source_round_id=source_round_id,
         count=len(entries),
-        ids=[e.get("id") for e in entries],
+        ids=ids,
     )
 
 
@@ -2081,30 +2189,115 @@ def requeued_debt_refs(state):
     return refs
 
 
-def active_debt(state, unit):
-    """Debt entries still deferred: recorded history minus implementation
-    requeues and minus contested entries (a contest re-opens the deferral
-    for the fixer, so the entry is no longer settled)."""
+def _debt_records(state):
+    """Yield references for current and historical debt without editing it.
+
+    Legacy workers could reuse one ID across rounds, including twice in a
+    single unit. Expose a distinct stable reference for *each* occurrence.
+    Never accept the ambiguous spelling, even after one entry is retired.
+    """
+    counts = _reserved_finding_ids(state)
     hidden = requeued_debt_refs(state)
     contested = contested_debt_refs(state)
+    for number, unit in enumerate(state["units"], 1):
+        key = unit_key(unit)
+        for index, debt in enumerate(unit.get("debt", [])):
+            raw = debt["id"]
+            ref = _debt_reference(number, index, raw, counts[raw] > 1)
+            retired = (key, index) in hidden or (key, ref) in contested
+            if ref != raw and contested[key, raw]:
+                # A legacy contest cannot retire a later reuse of that ID.
+                contested[key, raw] -= 1
+                retired = True
+            yield unit, index, debt if ref == raw else dict(debt, id=ref), retired
+
+
+def active_debt(state, unit):
+    """The same settled decisions shown to reviewers and operators."""
     key = unit_key(unit)
     return [
-        debt for index, debt in enumerate(unit.get("debt", []))
-        if (key, index) not in hidden
-        and (key, debt.get("id")) not in contested
+        debt for owner, _, debt, reopened in _debt_records(state)
+        if not reopened and unit_key(owner) == key
     ]
 
 
-def requeued_debt_ids(state):
-    """Finding ids retired by implementation-debt requeue, per unit."""
-    hidden = requeued_debt_refs(state)
-    ids = {}
-    for unit in state.get("units", []):
+def debt_views(state, *, include_reason=False):
+    """Only an accepted report binds its ratings to durable debt.
+
+    A retry may reuse both the provisional round and the worker's local ID.
+    Bind each debt_recorded ID to its latest preceding favorable rating,
+    leaving earlier attempts visible only as work history.
+    """
+    active = defaultdict(list)
+    by_id = defaultdict(deque)
+    for unit, index, debt, reopened in _debt_records(state):
         key = unit_key(unit)
-        for index, debt in enumerate(unit.get("debt", [])):
-            if (key, index) in hidden:
-                ids.setdefault(key, set()).add(debt.get("id"))
-    return ids
+        raw = unit["debt"][index]["id"]
+        by_id[key, raw].append((debt["id"], reopened))
+        if not reopened:
+            active[key].append(debt)
+
+    def accept(view, entry=None):
+        view["unaccepted"] = False
+        view["source_round"] = view.pop("provisional_round")
+        if entry:
+            view["finding_id"], view["requeued"] = entry
+
+    ratings = defaultdict(list)
+    pending = defaultdict(list)
+    kept = defaultdict(list)
+    for e in state["events"]:
+        key = e.get("unit")
+        if e.get("type") in ("run_failed", "worker_interrupted") or (
+            e.get("type") == "worker_unaccepted"
+            and e.get("kind") in ("review_round", "delta_review")
+        ):
+            pending.clear()
+            kept.clear()
+            continue
+        if e.get("type") == "round_recorded":
+            # Unfavorable ratings have no debt_recorded event. They become
+            # fixer decisions only when their parent report is accepted.
+            for view in kept.pop((key, e.get("round")), ()):
+                accept(view)
+            continue
+        if e.get("type") == "debt_recorded":
+            for ref in e.get("ids", []):
+                pair = key, ref
+                if pending.get(pair) and by_id.get(pair):
+                    accept(pending.pop(pair)[-1], by_id[pair].popleft())
+            continue
+        if e.get("type") != "reclassify_recorded":
+            continue
+        ref = e.get("finding_id")
+        view = {field: e.get(field) for field in (
+            "seq", "at", "reclassifier", "model", "effort",
+            "logical_duration_s", "drift_risk", "drift_damage", "damage_basis",
+            "threshold", "defer_ok", "duration_s",
+        )}
+        view.update(
+            finding_id=ref, requeued=False, unaccepted=True,
+            provisional_round=e.get("source_round"), source_round=None,
+            token_usage=copy.deepcopy(e.get("token_usage")),
+            cost=copy.deepcopy(e.get("cost")),
+            cost_partial=bool(e.get("cost_partial", False)),
+            token_usage_partial=bool(e.get("token_usage_partial", False)),
+        )
+        if include_reason:
+            view["reason"] = e.get("reason")
+        ratings[key].append(view)
+        if e.get("defer_ok"):
+            pending[key, ref].append(view)
+        else:
+            kept[key, e.get("source_round")].append(view)
+
+    # Legacy histories without an associated debt_recorded event can only
+    # be paired in append order when no extra rating makes that ambiguous.
+    for pair, views in pending.items():
+        if len(views) == len(by_id[pair]):
+            for view, entry in zip(views, by_id[pair]):
+                accept(view, entry)
+    return active, ratings
 
 
 def requeue_implementation_debt(state, target_unit=None):
@@ -2130,25 +2323,21 @@ def requeue_implementation_debt(state, target_unit=None):
 
     refs = []
     findings = []
-    hidden = requeued_debt_refs(state)
-    for unit in state["units"]:
-        if unit.get("kind") != UNIT_SLICE_IMPL:
+    for unit, index, debt, reopened in _debt_records(state):
+        if unit.get("kind") != UNIT_SLICE_IMPL or reopened:
             continue
         key = unit_key(unit)
-        for index, debt in enumerate(unit.get("debt", [])):
-            if (key, index) in hidden:
-                continue
-            original_id = str(debt.get("id") or "unknown")
-            refs.append({"unit": key, "index": index, "id": original_id})
-            findings.append({
-                "id": "IMPL-DEBT-%s-%02d"
-                      % (slice_token(unit) or "00", index + 1),
-                "severity": debt.get("severity") or "P3",
-                "summary": (
-                    "[reopened from %s/%s] %s"
-                    % (key, original_id, debt.get("summary") or "")
-                ),
-            })
+        original_id = str(debt.get("id") or "unknown")
+        refs.append({"unit": key, "index": index, "id": original_id})
+        findings.append({
+            "id": "IMPL-DEBT-%s-%02d"
+                  % (slice_token(unit) or "00", index + 1),
+            "severity": debt.get("severity") or "P3",
+            "summary": (
+                "[reopened from %s/%s] %s"
+                % (key, original_id, debt.get("summary") or "")
+            ),
+        })
     if not findings:
         raise ValueError("run has no active implementation debt")
 
@@ -2767,8 +2956,7 @@ def summary(state, acts_overlay=None, current_review_model=None):
     """
     unit = current_unit(state)
     model_defaults = state["config"].get("model_defaults") or {}
-    debt_requeues = requeued_debt_refs(state)
-    requeued_ids = requeued_debt_ids(state)
+    active_by_unit, reclassify_by_unit = debt_views(state)
     work_by_unit, unassigned_work = _work_durations(state)
     token_by_unit, token_partial_by_unit, unassigned_tokens, \
         unassigned_tokens_partial, cost_by_unit, cost_partial_by_unit, \
@@ -2827,7 +3015,6 @@ def summary(state, acts_overlay=None, current_review_model=None):
     opened_at = {}
     closed_at = {}
     wip_sha = {}
-    reclassify_by_unit = {}
     verification_by_unit = {}
     # Attached Brainstorming sessions, in ledger order per unit. The full
     # trail is derived here (not from the 30-event tail the panel receives)
@@ -2901,35 +3088,6 @@ def summary(state, acts_overlay=None, current_review_model=None):
             # Latest sha of the unit's working commit (amends replace it);
             # the panel links the CURRENT unit's work-so-far through it.
             wip_sha[uk] = e.get("sha")
-        if e.get("type") == "reclassify_recorded":
-            reclassify_by_unit.setdefault(uk, []).append(
-                {
-                    "seq": e.get("seq"),
-                    "at": e.get("at"),
-                    "source_round": e.get("source_round"),
-                    "finding_id": e.get("finding_id"),
-                    "reclassifier": e.get("reclassifier"),
-                    "model": e.get("model"),
-                    "effort": e.get("effort"),
-                    "logical_duration_s": e.get("logical_duration_s"),
-                    "drift_risk": e.get("drift_risk"),
-                    "drift_damage": e.get("drift_damage"),
-                    "threshold": e.get("threshold"),
-                    "defer_ok": e.get("defer_ok"),
-                    "requeued": bool(
-                        e.get("defer_ok")
-                        and e.get("finding_id")
-                        in requeued_ids.get(uk, set())
-                    ),
-                    "duration_s": e.get("duration_s"),
-                    "token_usage": copy.deepcopy(e.get("token_usage")),
-                    "cost": copy.deepcopy(e.get("cost")),
-                    "cost_partial": bool(e.get("cost_partial", False)),
-                    "token_usage_partial": bool(
-                        e.get("token_usage_partial", False)
-                    ),
-                }
-            )
         if e.get("type") == "verification":
             verification_by_unit.setdefault(uk, []).append(
                 {
@@ -3158,10 +3316,11 @@ def summary(state, acts_overlay=None, current_review_model=None):
                         "raised_by": dd.get("raised_by"),
                         "cleared_by": dd.get("cleared_by"),
                         "drift_risk": dd.get("drift_risk"),
+                        "drift_damage": dd.get("drift_damage"),
+                        "damage_basis": dd.get("damage_basis"),
                         "reason": dd.get("reason"),
                     }
-                    for index, dd in enumerate(u.get("debt", []))
-                    if (unit_key(u), index) not in debt_requeues
+                    for dd in active_by_unit.get(unit_key(u), [])
                 ],
                 # Every reclassify outcome (deferred AND kept), timestamped
                 # so the panel can place each episode chronologically among

@@ -3237,6 +3237,7 @@ def run_story(home, run_id, item, state_path=None):
                         # Wave provenance: resealed by the anchor's wave
                         # seal (None for ordinary seals).
                         "wave": s_.get("wave"),
+                        "sequential": bool(s_.get("sequential")),
                         "reviews": list(s_.get("reviews") or []),
                         "verification_event_seq": s_.get(
                             "verification_event_seq"
@@ -3310,38 +3311,11 @@ def run_story(home, run_id, item, state_path=None):
                 }
         raise ApiError(404, "unknown verification event %r" % ref)
     if kind == "debt":
-        requeued_ids = st.requeued_debt_ids(state)
+        active, ratings = st.debt_views(state, include_reason=True)
         for unit in state["units"]:
             if st.unit_key(unit) != ref:
                 continue
-            reclassify = [
-                {
-                    "finding_id": e.get("finding_id"),
-                    "source_round": e.get("source_round"),
-                    "reclassifier": e.get("reclassifier"),
-                    "drift_risk": e.get("drift_risk"),
-                    "drift_damage": e.get("drift_damage"),
-                    "threshold": e.get("threshold"),
-                    "defer_ok": e.get("defer_ok"),
-                    "reason": e.get("reason"),
-                    "at": e.get("at"),
-                    "duration_s": e.get("duration_s"),
-                    "requeued": bool(
-                        e.get("defer_ok")
-                        and e.get("finding_id")
-                        in requeued_ids.get(ref, set())
-                    ),
-                    "token_usage": e.get("token_usage"),
-                    "cost": e.get("cost"),
-                    "cost_partial": bool(e.get("cost_partial", False)),
-                    "token_usage_partial": bool(
-                        e.get("token_usage_partial", False)
-                    ),
-                }
-                for e in state["events"]
-                if e.get("type") == "reclassify_recorded"
-                and e.get("unit") == ref
-            ]
+            reclassify = ratings.get(ref, [])
             token_usage = None
             for event in reclassify:
                 token_usage = st._add_token_usage(
@@ -3363,7 +3337,7 @@ def run_story(home, run_id, item, state_path=None):
                 "cost": cost,
                 "cost_partial": cost_partial,
                 "unit": ref,
-                "debt": st.active_debt(state, unit),
+                "debt": active.get(ref, []),
                 "reclassify": reclassify,
                 "duration_s": sum(
                     event.get("duration_s") or 0

@@ -231,6 +231,27 @@ class JudgmentCallPreparationTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(document), encoding="utf-8")
 
+    def test_implementation_rating_requires_explicit_consequences(self):
+        self.write_set("installed", prompt_sets.default_seed().documents)
+        rating = self.prepare(
+            "reclassify@doc", implementation_rating=True, prompt_set="installed"
+        )
+        self.assertIsNone(rating.prompt_set_fallback)
+        self.assertIn("Ignore repair cost", rating.prompt)
+        self.assertIn("unfixed_consequences", rating.prompt)
+        reply = with_answers(rating.bound, {
+            "status": "ok", "kind": "reclassify", "drift_risk": "low",
+            "drift_damage": "low", "reason": "Minor local inconvenience.",
+        })
+        for old in (reply, dict(reply, damage_basis="repair_cost")):
+            with self.assertRaisesRegex(contracts.ContractError, "damage_basis"):
+                rating.validate(old)
+        current = dict(reply, damage_basis="unfixed_consequences")
+        self.assertEqual(rating.validate(current), current)
+        doc = self.prepare("reclassify@doc")
+        self.assertNotIn("implementation_damage", doc.bound.registered_section_ids)
+        self.assertEqual(doc.validate(reply), reply)
+
     def test_exact_judgment_route_matrix_uses_one_bound_charge(self):
         for job in JOBS:
             with self.subTest(job=job):
@@ -262,6 +283,8 @@ class JudgmentCallPreparationTest(unittest.TestCase):
                 self.assertIn("validity.evidence", prepared.prompt)
                 self.assertIn("even if the template omits it", prepared.prompt)
                 self.assertIn("How do they apply together here?", prepared.prompt)
+                self.assertIn("explicitly assigned to a later slice", prepared.prompt)
+                self.assertIn("cite the owner and plan evidence", prepared.prompt)
 
     def test_registered_judgment_envelopes_validate_without_legacy_fields(self):
         review = self.prepare("review_round@slice_impl")

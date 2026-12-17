@@ -47,6 +47,7 @@ RECLASSIFY_FROM_LEVELS = ("disabled", "P3", "P2", "P1", "P0")
 # prose; brevity stays a prompt ask, not a validity condition.
 FINDING_TEXT_MAX = 5000
 FINDING_ID_MAX = 200
+REJECTION_ID_MAX = 2 * FINDING_ID_MAX + 1  # source round / local finding
 DISPOSITIONS = ("fixed", "rejected", "rejected_adjudicated", "blocked")
 
 # Worker call kinds. Every prompt carries a `KIND:` header with one of these.
@@ -56,11 +57,7 @@ KIND_IMPLEMENT = "implement"
 KIND_REVIEW_ROUND = "review_round"
 KIND_DELTA_REVIEW = "delta_review"
 KIND_FIX_FINDINGS = "fix_findings"
-# Driver-dispatched independent rating of whether an eligible finding is safe
-# to DEFER as tracked debt. The worker RATES drift risk on a fixed
-# scale; it never decides — the driver compares the rating against the
-# run's configured threshold (a binary "is it safe?" question biases an
-# LLM to the safe answer; a graded rating keeps it calibrated).
+# Workers rate one eligible finding. Only the driver decides deferral.
 KIND_RECLASSIFY = "reclassify"
 # One-shot workspace reconciliation is routed by the Prompt Router rather
 # than the legacy builder table, so it is a valid project-policy target but
@@ -364,10 +361,10 @@ def validate_report_finding(finding, ctx, require_plain=False):
                 "%s: contesting an adjudicated rejection requires "
                 "non-empty new_evidence" % ctx
             )
-        if len(rid) > FINDING_ID_MAX:
+        if len(rid) > REJECTION_ID_MAX:
             raise ContractError(
                 "%s.contests.rejection_id must be <=%d chars"
-                % (ctx, FINDING_ID_MAX)
+                % (ctx, REJECTION_ID_MAX)
             )
         if len(evidence) > FINDING_TEXT_MAX:
             raise ContractError(
@@ -994,7 +991,7 @@ KIND_OUTPUT_KEYS = {
         }
     ),
     KIND_RECLASSIFY: frozenset(
-        {"drift_risk", "drift_damage", "reason", "questions"}
+        {"drift_risk", "drift_damage", "damage_basis", "reason", "questions"}
     ),
     # Routed directly through prompt_contracts rather than the legacy worker
     # validator, but project safeguards still need the same collision source.

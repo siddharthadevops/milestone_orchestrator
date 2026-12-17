@@ -24,6 +24,7 @@ CHECKPOINT_MODULES = (
     "orchestrator.tests.test_canonical_plan",
     "orchestrator.tests.test_claude_completion",
     "orchestrator.tests.test_cost_accounting",
+    "orchestrator.tests.test_debt_references",
     "orchestrator.tests.test_e2e_fakecli",
     "orchestrator.tests.test_errclass",
     "orchestrator.tests.test_gap_contract",

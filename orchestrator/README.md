@@ -19,8 +19,8 @@ those rules is enforced here structurally.
 |---|---|
 | History is never rewritten | `state.save()` refuses non-append-only diffs (`HistoryRewriteError`) |
 | Phase gates (draft or implement → review rounds → seal) | `state.transition_unit()` raises `IllegalTransition` |
-| Family order; changed candidate bytes restart review at the first family | review-cycle freshness is reset whenever an accepted fix changes the candidate |
-| Deterministic seal | every family must be clean or debt-clean on the same current bytes. Milestone closure also requires successful final verification. |
+| Family order | The first family finishes full review first. In the second phase the first family checks correction diffs and the second reviews the complete result. |
+| Deterministic seal | The cited reviews cover the final candidate. Milestone closure also requires successful final verification. |
 | Whoever detects never fixes: ALL reviews are report-only | `contracts.REPORT_KINDS` forbid dispositions and file changes; the report-only contract is carried by prompt and envelope, not re-verified by snapshot (see Review/fix separation) |
 | A rejected finding requires a concrete fixer validity account, never another LLM call | `contracts.validate_fix_finding()` plus the routed fixer prompt |
 | Eligible delta-review findings receive the same driver-owned classification as full-review findings | `_partition_defer_candidates()` partitions debt from fixer work before either review kind queues findings |
@@ -749,19 +749,29 @@ Implementation runs:
     implement (focused checks while working) -> wip commit
       -> codex review rounds (REPORT-ONLY) until a clean round
       -> claude review rounds (REPORT-ONLY) until a clean round
-      -> deterministic seal: every configured family is clean or debt-clean
-         on these same bytes; the wip commit becomes the GATE COMMIT
+      -> deterministic seal from the review evidence
+         the wip commit becomes the GATE COMMIT
       -> continue with the next part or slice until all are complete
       -> run complete_verification before closing the milestone
 
 Legacy runs perform the same final check inside the last implementation
 unit before its seal. Earlier slices use focused checks in both layouts.
 
-If an accepted fix changes candidate bytes, all earlier whole-artifact
-approvals become stale and review restarts at the first family. Implementers,
-fixers, and reviewers use focused checks where relevant; the full suite is
-not repeated between review cycles. If no bytes changed, same-byte approvals
-remain current. When a checkpoint belongs to an implementation review cycle,
+With two distinct reviewer families, the default order is Codex then Claude.
+This order applies to documentation and implementation. Codex reviews the
+whole candidate until clean or debt-clean. During Claude's phase, Codex
+reviews each pending fix against the exact revision Claude inspected,
+regardless of who fixed it. If the diff needs more work, Codex checks the
+cumulative diff after the next fix. Once accepted, Claude reviews the whole
+updated candidate again. This repeats until Claude is clean or debt-clean.
+The seal cites the original Codex approval, each accepted Codex diff and
+the final Claude approval. No additional Claude diff review is needed.
+
+An unrelated change, a missing Git baseline or a changed implementation
+scope requires fresh whole reviews. A fix with no changes preserves valid
+approvals. A single reviewer continues to review the whole candidate after
+each accepted edit. Workers use focused checks during review.
+When a checkpoint belongs to an implementation review cycle,
 suite changes restart review on the resulting bytes. A successful suite result
 remains evidence for those bytes; review alone does not repeat the suite. A
 later edit invalidates that evidence. A `complete_verification` task accepts
@@ -801,22 +811,34 @@ state; dirty reviews queue their findings for the FIX LOOP:
 
     findings -> FIXER (edit permissions: verifies each finding against the
       real code/doc; concedes-and-fixes, or dissents-and-justifies)
-      -> DELTA REVIEW (report-only, target = the pending `git diff HEAD`
-         of the fix — review the 5 changed lines, not the 1000-line unit)
+      -> DELTA REVIEW (report-only, target = the pending correction
+         relative to its recorded base revision)
       -> findings? -> back to the FIXER (same episode, capped by
          max_fix_loops)
-      -> green -> AMEND into the unit's wip commit -> restart whole-artifact
-         review at the first family
+      -> green -> AMEND into the working commit
+      -> full review by the family whose phase is in progress
 
-Full and delta reviews use the same configurable classification floors.
-`doc_reclassify_from` and `impl_reclassify_from` accept `disabled`, `P3`,
-`P2`, `P1`, or `P0`; a floor includes that severity and every less-severe
-one (`P2` means P2+P3). Defaults are P2 for documentation and P1 for
-implementation. `p3_defer_max_risk` remains the independent rating threshold:
-classification decides what is measured, while the threshold decides tracked
-debt versus fixing. Deferred findings remain in the run's append-only debt
-history and unresolved debt stays available for operator review after closure;
-it does not block milestone completion.
+### Implementation debt
+
+A slice can leave work assigned by the plan to a later slice or delegated
+part. Reviewers check the obligations of the current part. A defect in those
+obligations requires a decision even if the repair looks inexpensive.
+
+Both full and delta reports send P0, P1 and P2 implementation findings to
+the fixer for correction or evidence-based rejection. With classification
+enabled, only P3 may be deferred. A separate assessment must rate the
+consequences of leaving it unfixed as low or medium. The driver requires
+and records `damage_basis=unfixed_consequences` and uses `drift_damage`.
+Repair cost and probability cannot authorize deferral. This rule also
+covers implementation reviews during verification. Old profiles with a
+broader floor cannot widen it. Set `impl_reclassify_from` to `disabled` to
+send all to the fixer.
+
+Documentation keeps its own `doc_reclassify_from` floor (P2 by default)
+and `p3_defer_max_risk` threshold. A supported contest with new evidence
+goes directly to the fixer even in a mixed report. Each accepted debt
+reference identifies one entry. Recorded debt remains available after
+closure and does not by itself block the milestone.
 
 A failing final suite opens a dedicated fixer episode through the preserved
 synthetic P1. The fixer receives the goal, reviewed design, project context,
@@ -833,24 +855,21 @@ certifies a passing suite on the exact workspace bytes and commands. Repairs
 still go through delta and full review. The driver reuses that result until
 the workspace bytes or commands change.
 
-For a fix episode born from a review round, the pending diff is checkpointed
-after the fifth fix instead of launching another delta review. No synthetic
-clean round is recorded: the WIP commit is amended, the checkpoint is logged,
-and the changed candidate returns directly to a full review beginning with
-the first family. The limit is derived from the episode history, so
-Stop/Start or Resume cannot reset it, and it keys off the episode's original
-kind so a dirty-delta re-queue cannot disable it. Verification and gap-repair
-episodes keep their real delta reviews. The threshold is configurable with
-`delta_full_review_after_fixes` (zero disables it).
+In the first phase the driver can checkpoint the pending changes after
+five fixes and resume full review instead of requesting one more delta.
+`delta_full_review_after_fixes` controls this threshold (zero disables it).
+It counts prior dirty deltas in the same episode across Stop/Start and
+Resume. Phase two always requires a real first-family diff review to
+preserve its earlier approval. Verification and gap repairs keep their
+own delta checks.
 
 Per-act family policy (config "acts"): fixer is a fixed family name, "self",
 or "opposite" (relative to the act's origin). The
 `skeletoner` act drives all skeleton content work — its draft, re-drafts, and
 fixes — with one operator-chosen model (default claude-opus-5-5/max); only
-skeleton reviews stay on the review families. Delta review has no independent
-policy: it always uses the latest fixer's family and the selected Review
-profile for that family. Whole-artifact review rounds keep their family
-identity by definition; sealing launches no family worker.
+skeleton reviews stay on the review families. Phase-one delta checks
+prefer the latest fixer's review seat. Phase two uses the first review
+family's seat. Sealing launches no family worker.
 
 The liveness watchdog kills a worker whose whole process tree burns less than
 `worker_stall_min_cpu_s` of CPU across a full `worker_stall_window_s` window (a
@@ -914,9 +933,8 @@ strictly its OWN: a workspace nested inside another repo gets an
 independent nested repo, and every staging/commit operation hard-fails
 rather than touch an enclosing project. Each unit opens with a wip commit
 of its draft; green fix episodes AMEND it (one clean commit per unit, no
-patch stacking). Whole-artifact reviews approve that amended commit; when all
-families are effectively clean on the same bytes and scheduled verification has
-passed when due, the
+patch stacking). When the reviews cover that amended commit and scheduled
+verification has passed when due, the
 deterministic seal finalizes it under the canonical gate message (`Seal milestone
 skeleton`, `Seal slice NN note`, `Seal slice NN implementation and close`,
 `Close milestone`). At each gate the driver regenerates the markdown
@@ -937,10 +955,10 @@ edit-kind calls; the boundary is enforced by detection, not sandboxing.
 
     orchestrator/examples/calculator/run_demo.sh
 
-Runs the whole flow against a scripted fake LLM: a deliberate div bug forces
-the final-verification fix path, and later review findings change bytes twice. Each
-change invalidates prior approvals and restarts review at the first family.
-The milestone closes from clean same-byte reviews without a seal worker call.
+The scripted calculator demo fixes the deliberate division bug alongside
+the docstring issue found by Codex. Claude then flags a missing README.
+Codex reviews that patch and Claude reviews the full implementation before
+sealing. Final verification passes on its first attempt.
 
 ## Tests
 
@@ -1021,7 +1039,7 @@ Tiers:
   `COVERAGE_FILE`).
 ## Deliberate v0 divergences from canon v0.9
 
-- The seal is a deterministic ledger result after same-byte reviews and any
+- The seal is a deterministic ledger result after the required reviews and any
   scheduled verification due at that boundary; it launches no reviewer and has
   no concurrency mode.
 - The pre-relaunch self-review disappears as a bookkeeping device: every

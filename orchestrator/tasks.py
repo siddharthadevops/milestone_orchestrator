@@ -55,7 +55,7 @@ _REVIEWED_POLICY_DEFAULTS = {
     "max_fix_loops": 20,
     "delta_full_review_after_fixes": 5,
     "doc_reclassify_from": "P2",
-    "impl_reclassify_from": "P1",
+    "impl_reclassify_from": "P3",
     "p3_reclassify_debt": True,
     "p3_defer_max_risk": "low",
     "implementation_size_control": {
@@ -251,7 +251,7 @@ _TASK_EXECUTORS = (
             },
             "impl_reclassify_from": {
                 "type": "choice",
-                "choices": list(contracts.RECLASSIFY_FROM_LEVELS),
+                "choices": ["disabled", "P3"],
                 "optional": True, "default": "",
                 "applicable_when": {
                     "task_kind": [
@@ -266,6 +266,12 @@ _TASK_EXECUTORS = (
             "p3_defer_max_risk": {
                 "type": "choice", "choices": list(contracts.DRIFT_RISK_LEVELS),
                 "optional": True, "default": "",
+                "applicable_when": {
+                    "task_kind": [
+                        contracts.KIND_DRAFT_SKELETON,
+                        contracts.KIND_DRAFT_SLICE_NOTE,
+                    ],
+                },
             },
             "max_rounds_per_family": {
                 "type": "integer", "minimum": 0,
@@ -335,6 +341,9 @@ def _deep_policy_configuration_schema(task_kind, prefix):
     schema[floor].pop("applicable_when", None)
     if task_kind != contracts.KIND_IMPLEMENT:
         schema.pop("implementation_size_control")
+        schema["p3_defer_max_risk"].pop("applicable_when")
+    else:
+        schema.pop("p3_defer_max_risk")
 
     producer = schema["producer"]
     for choice in producer["choices"]:
@@ -874,6 +883,20 @@ def _reviewed_size_control(value, defaults):
     return checked
 
 
+def effective_debt_policy(policy):
+    """Apply implementation limits after overrides, without changing history."""
+    if "impl_reclassify_from" not in policy:
+        return policy
+    effective = dict(policy)
+    if effective["impl_reclassify_from"] != "disabled":
+        effective["impl_reclassify_from"] = "P3"
+    effective["p3_defer_max_risk"] = "medium"
+    if (effective.get("review_breadth") == "single"
+            and not effective.get("same_family_second_look")):
+        effective["p3_reclassify_debt"] = False
+    return effective
+
+
 def resolve_reviewed_policy(
     task_kind, value=None, default_producer=_MISSING, defaults=None
 ):
@@ -976,7 +999,7 @@ def resolve_reviewed_policy(
                 value.get("implementation_size_control", {}),
                 size_defaults,
             )
-        return _json_copy(checked, "reviewed policy")
+        return _json_copy(effective_debt_policy(checked), "reviewed policy")
     except (ContractError, TypeError, ValueError) as exc:
         _request_error(exc)
 

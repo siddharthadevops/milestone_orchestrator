@@ -294,7 +294,7 @@ class StrategyDecisionCatalogueTest(ProfilesCase):
         {"key": "doc_reclassify_from", "status": "active",
          "values": ["disabled", "P3", "P2", "P1", "P0"]},
         {"key": "impl_reclassify_from", "status": "active",
-         "values": ["disabled", "P3", "P2", "P1", "P0"]},
+         "values": ["disabled", "P3"]},
         {"key": "p3_defer_max_risk", "status": "active",
          "values": ["low", "medium", "high", "xhigh"]},
         {"key": "p3_reclassify_debt", "status": "active",
@@ -341,7 +341,7 @@ class StrategyDecisionCatalogueTest(ProfilesCase):
         for name in ("strict", "medium", "light"):
             content = pr.SEEDS[name]["profile"]
             self.assertEqual(content["doc_reclassify_from"], "P2")
-            self.assertEqual(content["impl_reclassify_from"], "P1")
+            self.assertEqual(content["impl_reclassify_from"], "P3")
 
 
 class StrategyDecisionValidationTest(ProfilesCase):
