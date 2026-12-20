@@ -2919,7 +2919,10 @@ function workingContext(r, placement) {
 function inFlightChip(r) {
   const f = r.in_flight;
   if (!f || !f.kind) return "";
-  const who = f.model ? `${modelEffort(f.model, f.effort)} ` : "";
+  const owner = f.substituted_for || (f.kind === "review_round" && r.current_family);
+  const who = owner && f.family && owner !== f.family
+    ? `${modelEffort(f.model, f.effort) || f.family} for ${owner} `
+    : f.model ? `${modelEffort(f.model, f.effort)} ` : "";
   return `<span class="chip working" title="${esc(f.label || "")}">` +
          `${spinEl()}${esc(who)}${esc(shortKind(f.kind))} · ${elapsedClock(f.started_at)}</span>`;
 }
@@ -3016,7 +3019,7 @@ function workerIncidentsHtml(incidents) {
   return incidents.slice().reverse().map(e =>
     `<div class="evt">
        <span class="chip ${e.fatal ? "fail" : "sev23"} clicky"
-         onclick="showStory('malformed:${e.seq}')">${esc(e.family || "?")} · ${esc(e.kind || "?")}${e.fatal ? " · FAILED" : e.controlled_interruption ? " · cutoff recovered" : e.infra_retry ? " · infrastructure retried" : e.stabilizer_retry ? " · stabilization retried" : " · repaired"}</span>
+         onclick="showStory('malformed:${e.seq}')">${esc(e.family || "?")} · ${esc(e.kind || "?")}${e.fatal ? " · FAILED" : e.provider_retry || e.review_retry ? " · model changed" : e.controlled_interruption ? " · cutoff recovered" : e.infra_retry ? " · infrastructure retried" : e.stabilizer_retry ? " · stabilization retried" : " · repaired"}</span>
        <span class="t">${esc((e.at || "").slice(5, 16).replace("T", " "))}</span>
        ${esc(e.label || "")}${e.duration_s != null ? ` · ${fmtDHMS(e.duration_s)} wasted` : ""}
      </div>`).join("") || '<div class="empty">No worker incidents.</div>';
@@ -3100,7 +3103,10 @@ function sevClass(sev) {
 function roundChip(r, taskId = null) {
   const kind = shortKind(r.kind);
   const who = r.model ? modelEffort(r.model, r.effort) : "";
-  const actor = who ? `${esc(who)} ` : "";
+  const owner = r.review_for_family || r.substituted_for;
+  const actor = owner
+    ? `${esc(who || r.family)} for ${esc(owner)} `
+    : who ? `${esc(who)} ` : "";
   const click = ` clicky" onclick="showStory('round:${esc(r.id)}'${
     evidenceTaskArg(taskId)})`;
   const linked = r.task_id ? `task ${r.task_id}` : "";
@@ -3231,6 +3237,22 @@ function brainstormChip(b) {
   return `<span class="chip brainstorm clicky ${bad ? "fail" : ""}"
     title="${esc(title)}" onclick="openSession('${esc(escJsSq(b.session_id))}')">&#128161; brainstorming · ${esc(outcome)}${fmtDur(b.duration_s)}</span>`;
 }
+function restoreReviewLabels(summary) {
+  // An older running service forwards the retry incident but omits the
+  // owner from completed rounds. Only label the immediate replacement.
+  const incidents = summary?.malformed || [];
+  for (const e of incidents) {
+    if (!(e.review_retry || e.provider_retry) ||
+        !["review_round", "delta_review"].includes(e.kind)) continue;
+    const unit = summary.units?.find(u => u.unit === e.unit);
+    const next = unit?.rounds?.find(r => r.at >= e.at);
+    if (!next || next.review_for_family || next.kind !== e.kind ||
+        next.family === e.family) continue;
+    if (incidents.some(x => x.unit === e.unit && x.seq > e.seq &&
+        x.at <= next.at && (x.fatal || x.review_retry || x.provider_retry))) continue;
+    next.review_for_family = e.family;
+  }
+}
 function unitHistory(u, activity, running, taskId = null) {
   const drafts = Array.isArray(u.drafts) && u.drafts.length
     ? u.drafts : (u.draft ? [u.draft] : []);
@@ -3277,7 +3299,7 @@ function unitHistory(u, activity, running, taskId = null) {
   for (const event of events) {
     if (event.type === "round") {
       if (event.item.kind === "review_round") {
-        const family = event.item.family || "review";
+        const family = event.item.review_for_family || event.item.family || "review";
         reviewCounts[family] = (reviewCounts[family] || 0) + 1;
         current = {type: "review", family, number: reviewCounts[family], chips: []};
         groups.push(current);
@@ -3356,7 +3378,8 @@ function unitHistory(u, activity, running, taskId = null) {
         : activity.current_unit_status === "sealing" ? "seal_result" : ""
     );
     if (liveKind === "review_round") {
-      const family = inFlight.family || activity.current_family || "review";
+      // The section follows the turn. The chip names the model doing the work.
+      const family = inFlight.substituted_for || activity.current_family || inFlight.family || "review";
       groups.push({type: "review", family,
                    number: (reviewCounts[family] || 0) + 1, chips: [chip]});
     } else if (liveKind === "seal_result") {
@@ -4102,6 +4125,7 @@ async function refreshDetail() {
     }
     if (seq !== detailSeq || runId !== selected) return;
     const s = d.status, sum = d.summary;
+    restoreReviewLabels(sum);
     if (sum && !("current_slice_position" in s))
       s.current_slice_position = planPosition(sum);
     currentRunName = s.name || "";
@@ -4397,6 +4421,9 @@ async function showStory(item, taskId = null) {
   };
   if (d.story === "round") {
     title = `${d.unit} — ${d.family} ${shortKind(d.kind)} (${d.id})`;
+    const owner = d.review_for_family || d.substituted_for;
+    if (owner)
+      body += `<div class="story-note">${esc(d.family)} took this turn after ${esc(owner)} flagged the request for cybersecurity risk.</div>`;
     if (d.invalidated)
       body += `<div class="story-note">INVALIDATED: ${esc(d.invalidated)}</div>`;
     if (d.deferred_clean)
@@ -4423,9 +4450,9 @@ async function showStory(item, taskId = null) {
     if (d.wave)
       body += `<div class="story-note">Requalified by the anchor's documentation wave (${esc(d.wave)}): the wave certified the whole documentation set, so this unit did not evaluate its own predicate.</div>`;
     else if (!historical && d.passed && d.sequential)
-      body += `<div class="story-note">The first reviewer approved the initial version and subsequent diffs. The second reviewer approved the complete final version. ${esc(sealVerificationText(d))}</div>`;
+      body += `<div class="story-note">The initial review and subsequent diff reviews passed. A final review approved the complete version. ${esc(sealVerificationText(d))}</div>`;
     else if (!historical && d.passed)
-      body += `<div class="story-note">Deterministic result: every configured family was clean or debt-clean on the same current bytes. ${esc(sealVerificationText(d))} No seal reviewer was called.</div>`;
+      body += `<div class="story-note">All required reviews passed on the same version. ${esc(sealVerificationText(d))} No seal reviewer was called.</div>`;
     if (d.verification_event_seq != null)
       body += `<div class="story-note">Scheduled verification event: ${esc(d.verification_event_seq)}</div>`;
     if (d.invalidated)
@@ -4514,8 +4541,10 @@ async function showStory(item, taskId = null) {
         body += `<pre class="log mono" style="max-height:30vh;overflow:auto">${esc(d.raw_text)}</pre>`;
       if (d.raw_text2 != null)
         body += `<pre class="log mono" style="max-height:30vh;overflow:auto">${esc(d.raw_text2)}</pre>`;
-    } else if (d.infra_retry) {
-      body += `<div class="story-note">temporary infrastructure error: ${esc(d.error || "?")}
+    } else if (d.provider_retry || d.infra_retry) {
+      body += d.provider_retry
+        ? `<div class="story-note">The driver requested another model for this call.\n${esc(d.error || "?")}</div>`
+        : `<div class="story-note">temporary infrastructure error: ${esc(d.error || "?")}
         \nThe call was retried without failing the run.</div>`;
       if (d.raw_text != null)
         body += `<pre class="log mono" style="max-height:30vh;overflow:auto">${esc(d.raw_text)}</pre>`;

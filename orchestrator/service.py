@@ -1520,6 +1520,8 @@ def read_in_flight(entry, alive):
         "label": data.get("label"),
         "kind": data.get("kind"),
         "family": data.get("family"),
+        **({"substituted_for": data["substituted_for"]}
+           if data.get("substituted_for") else {}),
         "model": data.get("model"),
         "effort": data.get("effort"),
         "started_at": data.get("started_at"),
@@ -3151,6 +3153,7 @@ def run_story(home, run_id, item, state_path=None):
                     e.get("controlled_interruption")
                 ),
                 "infra_retry": bool(e.get("infra_retry")),
+                "provider_retry": e.get("provider_retry") or e.get("review_retry"),
                 "raw_path": e.get("raw_path"),
                 "raw_text": _read_raw(e.get("raw_path")),
                 # Fatal and stabilizer-retry strikes carry both attempts.
@@ -3166,6 +3169,8 @@ def run_story(home, run_id, item, state_path=None):
                         "unit": st.unit_key(unit),
                         "id": r["id"],
                         "family": r["family"],
+                        "review_for_family": r.get("review_for_family"),
+                        "substituted_for": r.get("substituted_for"),
                         "kind": r["kind"],
                         "at": r["at"],
                         "duration_s": r.get("duration_s"),

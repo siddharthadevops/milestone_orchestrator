@@ -1122,7 +1122,8 @@ def _review_rounds_done(unit, family):
     return len([
         r
         for r in unit["rounds"][budget_start:]
-        if r["family"] == family and r["kind"] == contracts.KIND_REVIEW_ROUND
+        if r["kind"] == contracts.KIND_REVIEW_ROUND
+        and st.review_family(r) == family
     ])
 
 
@@ -5381,7 +5382,7 @@ class Driver(object):
 
     def _mark_busy(self, label, kind, family, model=None, effort=None,
                    nested=False, task_id=None, staffing_fallback=None,
-                   unit=None):
+                   unit=None, substituted_for=None):
         """Durable in-flight marker, with any unsaved parent calls.
 
         The top-level fields remain the panel's active-call projection.
@@ -5398,7 +5399,11 @@ class Driver(object):
             pending = []
             if nested:
                 previous = self._read_busy()
-                if (
+                if substituted_for and previous:
+                    # The refused child is now in the ledger. Its completed
+                    # parent still needs the protection of the new marker.
+                    pending = list(previous.get("pending_calls") or [])
+                elif (
                     previous is not None
                     and previous.get("state_digest") == state_digest
                 ):
@@ -5415,6 +5420,8 @@ class Driver(object):
                 "state_digest": state_digest,
             }
             marker.update(self._task_id_fields(task_id))
+            if substituted_for:
+                marker["substituted_for"] = substituted_for
             if unit is not None:
                 marker["unit"] = st.unit_key(unit)
             elif pending and pending[-1].get("unit"):
@@ -5721,6 +5728,7 @@ class Driver(object):
         if single_attempt:
             retries = []
         attempt = 0
+        substituted_for = None
         while True:
             call_family, call_model, call_effort = family, model, effort
             if dispatch_resolver is not None:
@@ -5733,6 +5741,7 @@ class Driver(object):
                 staffing_fallback=getattr(
                     dispatch_resolver, "staffing_fallback", None
                 ),
+                **({"substituted_for": substituted_for} if substituted_for else {}),
             ):
                 st.fail_run(
                     self.state,
@@ -5746,7 +5755,7 @@ class Driver(object):
             try:
                 call_control = (
                     active_control
-                    if attempt == 0 or active_control is None
+                    if active_control is None or (attempt == 0 and not substituted_for)
                     else active_control.renew()
                 )
                 output, result = runners.call_worker(
@@ -5920,6 +5929,16 @@ class Driver(object):
                 self._clear_busy()
                 raise StopStep(str(exc))
             except (runners.RunnerError, runners.WorkerProtocolError) as exc:
+                # Legacy initial drafts validate the skeleton even on a
+                # refused call. If no file was produced and Git restored
+                # the snapshot, handle the original provider refusal.
+                provider_error = getattr(exc, "provider_error", None)
+                if (kind == contracts.KIND_DRAFT_SKELETON
+                        and not self.state["milestone"].get(canonical_plan.ANCHOR_KEY)
+                        and isinstance(exc.__cause__, canonical_plan.CanonicalPlanRejectedRestored)
+                        and isinstance(exc.__cause__.__cause__, FileNotFoundError)
+                        and errclass.is_cybersecurity_refusal(provider_error)):
+                    exc = provider_error
                 reported_duration_s = getattr(exc, "duration_s", None)
                 failed_duration_s = (
                     reported_duration_s
@@ -6137,10 +6156,21 @@ class Driver(object):
                         session_ref = None
                         start_session = True
                     continue
-                classifiable = (
-                    not single_attempt and self._errclass_eligible(exc)
-                )
-                if classifiable:
+                provider_failure = self._errclass_eligible(exc)
+                substitute = None
+                if (provider_failure and not self.pause_on_call_failure
+                        and errclass.is_cybersecurity_refusal(exc)):
+                    # Only this call changes hands. The next action resolves
+                    # its normal assignment, including after a fixer retry.
+                    etype, resume_at = "cybersecurity_risk", None
+                    if substituted_for is None:
+                        substitute = self._substitute_dispatch(
+                            call_unit, kind, actual_family, actual_effort
+                        )
+                        evidence = "No eligible alternative model."
+                    else:
+                        evidence = "The alternative model also refused this call."
+                elif provider_failure and not single_attempt:
                     etype, resume_at, evidence = self._classify_failure(
                         actual_family, exc, raw_name=raw_name, unit=call_unit
                     )
@@ -6157,14 +6187,14 @@ class Driver(object):
                         else "orchestrator"
                     )
                     resume_at = evidence = None
-                if (
+                if substitute is not None or (
                     not nested
                     and not single_attempt
                     and etype in ("network", "busy")
                     and attempt < len(retries)
                 ):
-                    # Short in-place retries BEFORE failing: transient
-                    # blips should not cost a run failure + resume cycle.
+                    # Account for the failed dispatch before replacing its
+                    # marker, including when the provider supplied no raw.
                     incident = {
                         "unit": self._worker_event_unit(call_unit),
                         "label": raw_name,
@@ -6173,7 +6203,6 @@ class Driver(object):
                         "model": actual_model,
                         "effort": actual_effort,
                         "fatal": False,
-                        "infra_retry": True,
                         "error": str(exc)[:300],
                         "duration_s": failed_duration_s,
                         "token_usage": copy.deepcopy(
@@ -6200,19 +6229,38 @@ class Driver(object):
                     incident.update(self._worker_task_fields(
                         kind=kind, label=raw_name, result=exc
                     ))
-                    st.append_event(
-                        self.state, "worker_malformed", **incident
-                    )
-                    st.append_event(
-                        self.state, "infra_retry", kind=kind,
-                        family=actual_family,
-                        failure_type=etype, attempt=attempt + 1,
-                        wait_s=retries[attempt],
-                    )
+                    if substitute is not None:
+                        substituted_for = actual_family
+                        dispatch_resolver = substitute
+                        session_ref = None
+                        if kind == "merge_repair":
+                            # The one durable handoff is already recorded.
+                            # A new provider may only start from the same
+                            # clean accepted revision and branch.
+                            before_dispatch = lambda *_: (
+                                plan_reconciliation.validate_dispatch_state(self.state)
+                            )
+                        st.append_event(
+                            self.state, "worker_malformed",
+                            provider_retry=etype, **incident
+                        )
+                    else:
+                        st.append_event(
+                            self.state, "worker_malformed",
+                            infra_retry=True, **incident
+                        )
+                        st.append_event(
+                            self.state, "infra_retry", kind=kind,
+                            family=actual_family,
+                            failure_type=etype, attempt=attempt + 1,
+                            wait_s=retries[attempt],
+                        )
                     self._save()
-                    self._clear_busy()
-                    time.sleep(retries[attempt])
-                    attempt += 1
+                    if not nested:
+                        self._clear_busy()
+                    if substitute is None:
+                        time.sleep(retries[attempt])
+                        attempt += 1
                     continue
                 # The call is now definitively FAILING the run: the red
                 # incident chip. An absorbed infrastructure blip above gets a
@@ -6244,6 +6292,8 @@ class Driver(object):
                 self._clear_busy()
                 raise StopStep(str(exc))
             break
+        if substituted_for is not None:
+            result.substituted_for = substituted_for
         self._retain_task_id(result, task_id)
         if isinstance(result, runners.ControlledInterruptionResult):
             raw_text = getattr(result, "transport_text", None)
@@ -11441,6 +11491,60 @@ class Driver(object):
         """A review dispatch that re-derives its round when it resolves."""
         return _ReviewSeatDispatch(self, unit, index=index, capped=capped)
 
+    def _substitute_dispatch(self, unit, kind, refused, effort):
+        """Resolve this worker's role on another family at the same effort."""
+        if kind in contracts.REPORT_KINDS:
+            role, number = "review", 1 + _review_rounds_done(unit, refused)
+        elif kind == contracts.KIND_RECLASSIFY:
+            role, number = "classify", 1
+        elif kind == contracts.KIND_SUITE_CHECKPOINT:
+            role, number = "implement", 1
+        elif kind == "merge_repair":
+            role, number = "sync", 1
+        else:
+            role, number = self._worker_role(unit, kind)
+
+        def alternative():
+            if self.model_profiles_home is None:
+                family = self._opposite(refused)
+                if family == refused or not self.config["commands"].get(family):
+                    return None
+                model, default_effort = (
+                    self._review_profile(family) if role == "review"
+                    else self._family_defaults(family)
+                )
+                return family, model, effort or default_effort
+
+            try:
+                resolution = staffing.resolve(
+                    self.model_profiles_home, st.staffing_session(self.state),
+                    role, round=number, material=self._milestone_material(),
+                    families=self.config["families_order"], effort=effort,
+                    substitute_for=refused,
+                    review_breadth=2 if role == "review" else None,
+                )
+            except staffing.StaffingError:
+                # No distinct assigned family, or it cannot run this effort.
+                return None
+            answer = resolution.answer
+            family = answer["agent"]
+            if family == refused or not self.config["commands"].get(family):
+                return None
+            dispatch.staffing_fallback = resolution.staffing_fallback
+            return family, answer["model"], answer["effort"]
+
+        def dispatch():
+            # Re-read live staffing for the physical call and any JSON repair.
+            target = alternative()
+            if target is None:
+                self._fail_staffing(staffing.StaffingConditionError(
+                    staffing.STAFFING_UNAVAILABLE,
+                    "the alternative model is no longer available",
+                ), episode_unit=unit)
+            return target
+
+        return dispatch if alternative() is not None else None
+
     def _delta_review_staffing(self, unit, fixer_family):
         """(seat, family, model, effort) for one delta review.
 
@@ -11630,6 +11734,10 @@ class Driver(object):
 
     @staticmethod
     def _result_identity(call, family=None, model=None, effort=None):
+        if getattr(call, "substituted_for", None):
+            # A substitute may use its own CLI default. Never label that
+            # call with the refused provider's model.
+            return call.resolved_family, call.resolved_model, call.resolved_effort
         return (
             getattr(call, "resolved_family", None) or family,
             getattr(call, "resolved_model", None) or model,
@@ -12553,6 +12661,8 @@ class Driver(object):
             meta={
                 "source_round_id": source.get("source_round_id"),
                 "queued": copy.deepcopy(unit.get("fix_queue") or []),
+                **({"substituted_for": result.substituted_for}
+                   if hasattr(result, "substituted_for") else {}),
                 **fix_evidence,
                 **(
                     {"delta_base_revision": pre_head}
@@ -12821,7 +12931,7 @@ class Driver(object):
         for round_info in reversed(unit["rounds"]):
             if round_info["kind"] == contracts.KIND_FIX_FINDINGS:
                 last_fix = round_info
-                fixer_family = round_info["family"]
+                fixer_family = round_info.get("substituted_for", round_info["family"])
                 delta_base_revision = round_info.get("delta_base_revision")
                 break
         # A phase-two fix, including retries, is reviewed against the last
@@ -13106,9 +13216,7 @@ class Driver(object):
                 },
             ),
         )
-        family, delta_model, delta_effort = self._result_identity(
-            result, family, delta_model, delta_effort
-        )
+        family, delta_model, delta_effort = self._result_identity(result)
         if output.get("status") == "need_rethink":
             return self._start_rethink(
                 unit,
@@ -13152,7 +13260,10 @@ class Driver(object):
                 result, result_policy, call_preparation,
             )
         round_meta = {"model": delta_model, "effort": delta_effort}
-        if (phase_two and not fix_findings and family == delta_family
+        if hasattr(result, "substituted_for"):
+            round_meta["review_for_family"] = result.substituted_for
+        if (phase_two and not fix_findings
+                and round_meta.get("review_for_family", family) == delta_family
                 and delta_fingerprint == last_fix["fix_output"]
                 and phase_two.get("review_scope") == self._implementation_scope(unit)):
             round_meta.update(
@@ -13287,7 +13398,7 @@ class Driver(object):
         ]
         st.reopen_contested_debt(self.state, unit["fix_queue"])
         source["type"] = "delta"
-        source["family"] = family
+        source["family"] = st.review_family(rec)
         source["source_round_id"] = rec["id"]
         unit["fix_source"] = source
         st.transition_unit(
@@ -13644,7 +13755,7 @@ class Driver(object):
                 unit,
                 [finding],
                 source_type="suite_checkpoint",
-                source_family=actual_family,
+                source_family=getattr(result, "substituted_for", actual_family),
                 source_round_id=(
                     "suite-checkpoint:%d" % verification_event["seq"]
                 ),
@@ -14196,8 +14307,9 @@ class Driver(object):
         label_no = 1 + len(
             [
                 r
-                for r in st.family_rounds(unit, family)
+                for r in unit["rounds"]
                 if r["kind"] == contracts.KIND_REVIEW_ROUND
+                and st.review_family(r) == family
             ]
         )
         self._activate_worker_episode_authority(authority)
@@ -14228,9 +14340,7 @@ class Driver(object):
                 unit, contracts.KIND_REVIEW_ROUND, raw_name
             ),
         )
-        family, review_model, review_effort = self._result_identity(
-            result, family, review_model, review_effort
-        )
+        family, review_model, review_effort = self._result_identity(result)
         if output.get("status") == "need_rethink":
             return self._start_rethink(
                 unit,
@@ -14275,6 +14385,8 @@ class Driver(object):
             "effort": review_effort,
             "evidence_fingerprint": evidence_fingerprint,
         }
+        if hasattr(result, "substituted_for"):
+            round_meta["review_for_family"] = result.substituted_for
         # Only a clean Git baseline that still matches the reviewed input
         # can anchor a subsequent diff. Otherwise keep full re-review.
         if (fix_findings and unit.get("family_index") == 1
@@ -14325,7 +14437,7 @@ class Driver(object):
                 for f in fix_findings
             ],
             "round",
-            family,
+            st.review_family(rec),
             rec["id"],
             st.U_ROUNDS,
         )

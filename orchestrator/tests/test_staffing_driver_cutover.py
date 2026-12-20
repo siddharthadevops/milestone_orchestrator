@@ -798,6 +798,149 @@ class ReviewCycleTestCase(StaffingCutoverTestCase):
         return state["units"][0]["status"] == st.U_ROUNDS
 
 
+class CybersecurityCallFallback(ReviewCycleTestCase):
+    BANNER = "This content was flagged for possible cybersecurity risk."
+
+    def refused(self, family, kind="review_round"):
+        event = (
+            {"type": "turn.failed", "error": {"message": self.BANNER}}
+            if family == "codex" else
+            {"type": "result", "is_error": True, "result": self.BANNER}
+        )
+        return step(
+            kind,
+            lambda _prompt: runners._provider_transport_result(
+                family, json.dumps(event)
+            ),
+            family=family,
+        )
+
+    def test_refused_first_draft_can_start_without_an_existing_skeleton(self):
+        path = self.bound_to(review_seats_document("first-plan", ["codex", "claude"]))
+        subject = self.driver_for(path, [
+            self.refused("codex", "draft_skeleton"),
+            self.draft("claude"),
+            *self.clean_rounds(["codex", "claude"]),
+        ])
+        self.step_until(subject, self.sealed)
+        self.assertEqual(subject.state["units"][0]["draft"]["family"], "claude")
+        self.assertEqual(subject.runner.script, [])
+
+    def test_substitute_inherits_effort_and_only_covers_the_failed_turn(self):
+        document = stf.default_document_seed()
+        document["name"] = "review-effort"
+        document["tuning"]["medium"]["2"]["review"] = [1, 2]
+        for breadth, efforts in (
+            ("single", ["xhigh"]), ("double", ["xhigh", "medium"])
+        ):
+            with self.subTest(breadth=breadth):
+                path = self.bound_to(document, name=breadth)
+                subject = self.driver_for(
+                    path, [self.draft(PLAN[0]), self.refused("codex")]
+                    + self.clean_rounds(["claude"] * len(efforts)),
+                )
+                subject.reviewed_work.configure(subject.state["units"][0], {
+                    "review_breadth": breadth, "max_rounds_per_family": 1,
+                })
+                self.step_until(subject, self.sealed)
+
+                state = st.load(path)
+                incident, = [
+                    e for e in state["events"] if e["type"] == "worker_malformed"
+                ]
+                self.assertFalse(incident["fatal"])
+                self.assertEqual(incident["family"], "codex")
+                self.assertEqual(incident["provider_retry"], "cybersecurity_risk")
+                story = service.run_story(
+                    self.home, None, "malformed:%s" % incident["seq"], state_path=path
+                )
+                self.assertEqual(story["provider_retry"], "cybersecurity_risk")
+                self.assertEqual(json.loads(story["raw_text"])["type"], "turn.failed")
+
+                unit = state["units"][0]
+                rounds = unit["rounds"]
+                self.assertEqual([r["effort"] for r in rounds], efforts)
+                self.assertEqual(rounds[0]["review_for_family"], "codex")
+                self.assertEqual(rounds[0]["family"], "claude")
+                self.assertEqual(
+                    rounds[0]["model"], document["families"]["2"]["models"][0]
+                )
+                if breadth == "double":
+                    self.assertNotIn("review_for_family", rounds[1])
+                self.assertEqual(
+                    [c["effort"] for c in subject.runner.call_meta[1:]],
+                    ["xhigh"] + efforts,
+                )
+                ids = [r["id"] for r in rounds]
+                self.assertEqual(len(set(ids)), len(efforts))
+                self.assertEqual(unit["seals"][-1]["reviews"], ids)
+                self.assertEqual(
+                    service.run_story(self.home, None, "round:" + ids[0],
+                                      state_path=path)["review_for_family"],
+                    "codex",
+                )
+
+    def test_review_and_fixer_substitutions_do_not_move_the_cycle(self):
+        document = review_seats_document("fix-turn", ["codex", "claude"])
+        document["tuning"]["medium"]["1"]["plan"] = [2, 5]
+        document["tuning"]["medium"]["2"]["plan"] = [1, 2]
+        path = self.bound_to(document)
+        subject = self.driver_for(path, [
+            self.draft(),
+            self.refused("codex"),
+            step("review_round", report("review_round", [
+                finding("F1", self.BANNER, severity="P1")
+            ]), family="claude"),
+            self.refused("codex", "fix_findings"),
+            step("fix_findings", fix_ok(
+                [triaged("F1", "fixed", severity="P1")],
+                files_changed=["docs/skeleton.md"],
+            ), family="claude", side_effect=append_file("docs/skeleton.md", "\nFixed.\n")),
+            step("delta_review", report("delta_review"), family="codex"),
+            *self.clean_rounds(["codex", "claude"]),
+        ])
+        self.step_until(subject, lambda s: s["units"][0]["status"] == st.U_FIXING)
+        self.assertEqual(subject.state["units"][0]["fix_queue"][0]["id"], "F1")
+        self.assertEqual(subject.state["units"][0]["family_index"], 0)
+        subject.step()
+        fix = st.load(path)["units"][0]["rounds"][-1]
+        self.assertEqual((fix["family"], fix["substituted_for"]), ("claude", "codex"))
+        self.assertEqual((fix["model"], fix["effort"]), ("claude-sonnet-5", "max"))
+        # A fresh driver must also use the original fixer's delta assignment.
+        resumed = drv.Driver(path, runner=subject.runner, model_profiles_home=self.home)
+        self.step_until(resumed, self.sealed)
+        unit = resumed.state["units"][0]
+        self.assertEqual(unit["seals"][-1]["reviews"],
+                         [r["id"] for r in unit["rounds"][-2:]])
+        self.assertEqual(subject.runner.script, [])
+
+    def test_missing_reviewer_or_second_refusal_stops_without_auto_resume(self):
+        for reason in ("unassigned", "unsupported-effort", "refused"):
+            with self.subTest(reason=reason):
+                document = stf.default_document_seed()
+                document["name"] = reason
+                if reason == "unassigned":
+                    one_review_seat(document)
+                elif reason == "unsupported-effort":
+                    document["families"]["2"]["efforts"] = ["low", "medium", "high"]
+                assigned = ["codex", "claude"] if reason == "refused" else ["codex"]
+                path = self.bound_to(document, name=document["name"])
+                subject = self.driver_for(
+                    path, [self.draft(PLAN[0])]
+                    + [self.refused(f) for f in assigned],
+                )
+                subject.reviewed_work.configure(subject.state["units"][0], {
+                    "review_breadth": "single",
+                })
+                self.step_until(subject, lambda state: state["failure"])
+
+                state = st.load(path)
+                self.assertEqual(self.review_families_that_ran(subject), assigned)
+                self.assertEqual(state["failure"]["type"], "cybersecurity_risk")
+                self.assertIsNone(state["failure"]["resume_at"])
+                self.assertEqual(state["units"][0]["rounds"], [])
+
+
 class TheCycleReadAnswersWithoutDispatching(ReviewCycleTestCase):
     """`session_seat_families` is the third live document read over a
     session: the family each assigned seat of a role runs on, described

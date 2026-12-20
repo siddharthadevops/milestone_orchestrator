@@ -693,6 +693,37 @@ class DriverImplementationSizeTest(unittest.TestCase):
             ).stdout.splitlines()
             self.assertEqual(subjects.count("wip: slice_impl-01"), 1)
 
+    def test_cybersecurity_substitute_renews_implementation_control(self):
+        def reply(prompt):
+            self.assertFalse(runner.controls[-1].closed)
+            if len(runner.calls) == 1:
+                raise runners.ProviderResponseError(
+                    "This content was flagged for possible cybersecurity risk."
+                )
+            return ok("implement", files_changed=["implementation.py"])(prompt)
+
+        with tempfile.TemporaryDirectory(prefix="orch-size-substitute-") as ws:
+            runner = LiveControlRunner("normal", reply)
+            path, driver, _unit = self._ready_driver(ws, runner)
+            driver.config["acts"]["implementer"] = {
+                "agent": "codex", "effort": "xhigh",
+            }
+            driver.config["model_defaults"] = {
+                "claude": {"model": "claude-sonnet-5", "effort": "medium"},
+            }
+
+            driver.step()
+
+            self.assertEqual(
+                [(c["family"], c["effort"]) for c in runner.call_meta],
+                [("codex", "xhigh"), ("claude", "xhigh")],
+            )
+            self.assertIsNot(runner.controls[0], runner.controls[1])
+            unit = st.current_unit(st.load(path))
+            self.assertEqual(unit["status"], st.U_PRE_REVIEW_VERIFY)
+            self.assertEqual(unit["draft"]["family"], "claude")
+            self.assertEqual(unit["draft"]["effort"], "xhigh")
+
     def test_infrastructure_retry_renews_the_live_controller(self):
         with tempfile.TemporaryDirectory(prefix="orch-size-retry-") as ws:
             _path, driver, _unit = self._ready_driver(

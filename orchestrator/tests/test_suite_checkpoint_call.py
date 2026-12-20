@@ -170,6 +170,25 @@ class SuiteCheckpointCallTest(unittest.TestCase):
     def test_default_config_discovers_repository_suite(self):
         self.assertNotIn("verification", driver.load_config())
 
+    def test_refused_checkpoint_runs_the_same_suite_with_another_model(self):
+        def refuse(_workspace):
+            raise runners.ProviderResponseError(
+                "This content was flagged for possible cybersecurity risk."
+            )
+
+        subject = self._subject(self._response())
+        subject.runner.script.insert(0, {
+            "expect_kind": "suite_checkpoint", "side_effect": refuse,
+        })
+        note, seal = self._verify(subject)
+        self.assertIn("passed", note)
+        seal.assert_called_once()
+        first, retry = subject.runner.call_meta
+        self.assertNotEqual(first["family"], retry["family"])
+        self.assertEqual(first["effort"], retry["effort"])
+        self.assertEqual(subject.state["events"][-1]["family"], retry["family"])
+        self.assertEqual(subject.runner.calls[0][2], subject.runner.calls[1][2])
+
     def _subject(self, response, side_effect=None):
         return driver.Driver(
             self.state_path,

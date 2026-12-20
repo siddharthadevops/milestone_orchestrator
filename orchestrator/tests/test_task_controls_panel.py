@@ -90,6 +90,39 @@ assert.equal(planPosition({slices: [{id: 30}, {id: 24}], current_unit: 'slice_do
              units: [{unit: 'slice_doc-24', slice_id: 24}]}), 2);
 """, functions=("currentWorkplace", "planPosition"))
 
+    def test_substitute_stays_in_the_original_review_section(self):
+        self.javascript(r"""
+const shortKind = () => 'review', elapsedClock = () => '1m', WORK_KINDS = {};
+const unit = 'slice_impl-03-d';
+const codex = {id: 'first', kind: 'review_round', family: 'codex', findings: 0};
+const claude = {...codex, family: 'claude', model: 'claude-opus-5-5', effort: 'xhigh'};
+const live = {current_unit: unit, process: 'running', current_unit_status: 'rounds',
+              current_family: 'codex', in_flight: claude};
+const during = unitHistory({unit, rounds: [codex]}, live, true);
+assert.match(during, /Codex review.*Round 2.*Opus-X for codex/s);
+assert.doesNotMatch(during, /Claude review/);
+const substitute = {...claude, id: 'sub', review_for_family: 'codex'};
+const own = {...claude, id: 'own', effort: 'high'};
+const rounds = [codex, substitute];
+const old = {units: [{unit, rounds: [{...claude, at: '02'}]}],
+             malformed: [{unit, seq: 1, at: '01', kind: 'review_round',
+                          family: 'codex', review_retry: 'cybersecurity_risk'}]};
+restoreReviewLabels(old);
+assert.equal(old.units[0].rounds[0].review_for_family, 'codex');
+delete old.units[0].rounds[0].review_for_family;
+old.malformed.push({unit, seq: 2, at: '01', fatal: true});
+restoreReviewLabels(old);
+assert.equal(old.units[0].rounds[0].review_for_family, undefined);
+const next = unitHistory({unit, rounds}, {...live, current_family: 'claude',
+                         in_flight: own}, true);
+const done = unitHistory({unit, rounds: [...rounds, own]}, {}, false);
+for (const html of [next, done]) {
+  assert.match(html, /Codex review.*Round 2.*Opus-X for codex.*Claude review.*Round 1.*Opus-H review/s);
+  assert.equal(html.split('Claude review').length - 1, 1);
+}
+""", functions=("unitHistory", "docChip", "roundChip", "sevClass", "fmtDur",
+                "evidenceTaskArg", "workingChip", "inFlightChip", "restoreReviewLabels"))
+
     def test_delta_only_implementation_debt_has_panel_history_and_detail_link(self):
         self.javascript(r"""
 const shortKind = kind => kind;

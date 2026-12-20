@@ -230,6 +230,13 @@ def render_milestone(state):
     return "\n".join(lines) + "\n"
 
 
+def _used_substitute(unit, seal):
+    return any(
+        r.get("review_for_family") and r["id"] in seal.get("reviews", [])
+        for r in unit["rounds"]
+    )
+
+
 def render_review_log(state):
     lines = [_GENERATED + "# Review Log", ""]
     for unit in state["units"]:
@@ -252,6 +259,10 @@ def render_review_log(state):
             for r in unit["rounds"]:
                 result = r["result"]
                 triage = _fmt_dispositions(_dispositions(result))
+                family = r["family"]
+                assigned = r.get("review_for_family") or r.get("substituted_for")
+                if assigned:
+                    family += " (for %s)" % assigned
                 if r.get("invalidated"):
                     triage = "INVALIDATED: %s" % r["invalidated"]
                 elif r.get("deferred_clean"):
@@ -261,7 +272,7 @@ def render_review_log(state):
                     % (
                         r["id"],
                         r["kind"],
-                        r["family"],
+                        family,
                         len(result.get("findings", [])),
                         triage,
                         r.get("raw_path"),
@@ -300,10 +311,16 @@ def render_review_log(state):
                     "every configured family was clean or debt-clean on the "
                     "same current bytes"
                 )
-                lines.append(
-                    "- deterministic result: %s; %s; no extra reviewer was called"
-                    % (coverage, verification)
-                )
+                if _used_substitute(unit, seal):
+                    lines.append(
+                        "- All required reviews passed with a substitute "
+                        "(%s)." % verification
+                    )
+                else:
+                    lines.append(
+                        "- deterministic result: %s; %s; no extra reviewer was called"
+                        % (coverage, verification)
+                    )
                 if seal.get("reviews"):
                     lines.append(
                         "- cited reviews: %s"
@@ -414,6 +431,8 @@ def render_closure(state, unit):
         if seal.get("sequential") else
         "every family clean or debt-clean on the same bytes"
     )
+    if _used_substitute(unit, seal):
+        coverage = "all required reviews passed with a substitute"
     return (
         _GENERATED
         + "# Closure — slice %s (%s)\n\n"

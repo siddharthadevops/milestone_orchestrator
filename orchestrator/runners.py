@@ -3246,6 +3246,8 @@ def call_worker(runner, family, prompt, kind, workspace,
             error = RunnerError(
                 "worker post-call boundary rejected the attempt: %s" % exc
             )
+            if isinstance(outcome, RunnerError):
+                error.provider_error = outcome
             error.provider_dispatch_started = True
             error.prepared_completion_attempted = True
             error.call_boundary_failure = bool(

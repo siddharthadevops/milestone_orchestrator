@@ -767,6 +767,20 @@ updated candidate again. This repeats until Claude is clean or debt-clean.
 The seal cites the original Codex approval, each accepted Codex diff and
 the final Claude approval. No additional Claude diff review is needed.
 
+When a provider flags a milestone worker call for possible cybersecurity
+risk, the driver retries that call once on the alternative model for the
+same role, with the original effort. This applies to drafting, implementation,
+fixes, full and delta reviews, ratings, suite checkpoints and merge repair.
+The next call uses its normal assignment. A merge repair can only change
+providers within the same handoff on the original clean revision.
+
+Substitute reviews count towards the original reviewer's turn. If Claude
+finds an issue while covering Codex, the fix and further reviews stay in
+the Codex phase until clean or debt-clean. Claude still owes its own full
+review in a double review. If the alternative is unavailable or also
+refuses, the milestone stops as `cybersecurity_risk` for manual resume.
+Findings and explicit `blocked` replies follow their usual handling.
+
 An unrelated change, a missing Git baseline or a changed implementation
 scope requires fresh whole reviews. A fix with no changes preserves valid
 approvals. A single reviewer continues to review the whole candidate after

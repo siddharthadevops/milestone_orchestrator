@@ -355,6 +355,81 @@ class ReconciliationCallTest(unittest.TestCase):
         self.assertEqual(len(subject.runner.calls), 1)
         self.assertEqual(subject.state["failure"]["type"], "worker_protocol")
 
+    def _refused_repair(self, replacement=None, change=None):
+        def refuse(_workspace):
+            if change:
+                self._write("unfinished.txt", "partial repair\n")
+                if change == "commit":
+                    self._commit("partial repair")
+            raise runners.ProviderResponseError(
+                "This content was flagged for possible cybersecurity risk."
+            )
+
+        script = [{
+            "expect_kind": "merge_repair", "expect_family": "codex",
+            "side_effect": refuse,
+        }]
+        if replacement is not None:
+            script.append({
+                "expect_kind": "merge_repair", "expect_family": "claude",
+                **replacement,
+            })
+        subject = driver.Driver(
+            self.state_path,
+            model_profiles_home=self.model_home.name,
+            runner=runners.MockRunner(script),
+        )
+        staffing.edit_session(
+            self.model_home.name, st.staffing_session(subject.state),
+            {"overrides": {"tuning": {"medium": {
+                "1": {"sync": [2, 4]}, "2": {"sync": [1, 1]},
+            }}}},
+        )
+        with mock.patch.object(
+            subject, "_classify_failure",
+            side_effect=AssertionError("classifier must not run"),
+        ):
+            action, _note = subject.step()
+        self.assertEqual(action.type, driver.A_RECONCILIATION)
+        self.assertEqual(len(subject.runner.calls), len(script), subject.state["failure"])
+        self.assertEqual(sum(
+            event["type"] == "merge_repair_handoff"
+            for event in subject.state["events"]
+        ), 1)
+        return subject
+
+    def test_refused_merge_repair_substitutes_once_in_the_same_handoff(self):
+        subject = self._refused_repair({
+            "side_effect": self._repair_from_boundary(),
+            "response": self._response(),
+        })
+        self.assertIsNone(subject.state["failure"])
+        self.assertNotIn(canonical_plan.RECONCILIATION_KEY, subject.state["milestone"])
+        self.assertEqual(
+            [call["effort"] for call in subject.runner.call_meta],
+            ["xhigh", "xhigh"],
+        )
+        result = next(event for event in subject.state["events"]
+                      if event["type"] == "merge_repair_result")
+        self.assertEqual(result["family"], "claude")
+
+    def test_substitute_merge_repair_still_has_no_correction(self):
+        subject = self._refused_repair({"response": {"bad": True}})
+        self.assertEqual(subject.state["failure"]["type"], "worker_protocol")
+
+    def test_refused_merge_repair_preserves_dirty_work_without_substitution(self):
+        subject = self._refused_repair(change="dirty")
+        self.assertIsNotNone(subject.state["failure"])
+        self.assertIn("unfinished.txt", self._git("status", "--porcelain"))
+        record = subject.state["milestone"][canonical_plan.RECONCILIATION_KEY]
+        self.assertIsNotNone(record["handoff"])
+
+    def test_refused_merge_repair_stops_on_a_clean_but_changed_revision(self):
+        subject = self._refused_repair(change="commit")
+        self.assertIsNotNone(subject.state["failure"])
+        self.assertEqual(self._git("status", "--porcelain"), "")
+        self.assertNotEqual(self._git("rev-parse", "HEAD"), self.accepted)
+
     def test_marked_reconciliation_never_dispatches_again(self):
         state = st.load(self.state_path)
         state["milestone"][canonical_plan.RECONCILIATION_KEY]["handoff"] = {

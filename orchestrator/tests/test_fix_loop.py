@@ -28,7 +28,7 @@ import tempfile
 import unittest
 
 from orchestrator import driver as drv
-from orchestrator import runners
+from orchestrator import ledgers, runners
 from orchestrator import state as st
 
 from orchestrator.tests.test_driver_mock import (
@@ -449,6 +449,42 @@ class TestPhaseTwoCorrections(DriverTestCase):
             # The first delta dispatch checkpointed the first fix into Git.
             self.assertNotEqual(unit["rounds"][-1]["delta_base_revision"],
                                 unit["rounds"][1]["delta_base_revision"])
+
+    def test_substitute_delta_survives_resume_and_requires_the_final_review(self):
+        self._after_fix(append_file("core.txt", "fixed\n"))
+        write_file(".orchestrator/acts.json", (
+            '{"review_codex":{"model":"gpt-6.2-sol","effort":"xhigh"}}'
+        ))(self.ws)
+
+        def refuse(_workspace):
+            raise runners.ProviderResponseError(
+                "This content was flagged for possible cybersecurity risk."
+            )
+
+        runner = runners.MockRunner([
+            step("delta_review", None, family="codex", side_effect=refuse),
+            step("delta_review", report("delta_review"), family="claude"),
+            step("review_round", report("review_round"), family="claude"),
+            suite_checkpoint_step("true"),
+        ])
+        drv.Driver(self.path, runner=runner).step()
+        saved = st.load(self.path)
+        unit = saved["units"][2]
+        delta = unit["rounds"][-1]
+        self.assertEqual(delta["family"], "claude")
+        self.assertIsNone(delta["model"])  # Claude uses its CLI default.
+        self.assertEqual(delta["effort"], "xhigh")
+        self.assertEqual(delta["review_for_family"], "codex")
+        self.assertEqual(delta["phase_two_base"], unit["rounds"][1]["id"])
+        self.assertFalse(st.can_open_seal(saved, unit))
+
+        resumed = drv.Driver(self.path, runner=runner)
+        self.step_until(resumed, lambda s: s["units"][2]["status"] == st.U_SEALED)
+        unit = resumed.state["units"][2]
+        self.assertEqual(unit["seals"][-1]["reviews"],
+                         [unit["rounds"][i]["id"] for i in (0, 3, 4)])
+        self.assertIn("claude (for codex)", ledgers.render_review_log(resumed.state))
+        self.assertEqual(runner.script, [])
 
     def test_phase_two_retry_rejects_phantom_edit_after_committed_delta(self):
         self._after_fix(lambda ws: None, dirty_retry=True)

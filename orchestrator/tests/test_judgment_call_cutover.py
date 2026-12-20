@@ -1765,6 +1765,52 @@ class JudgmentDriverBoundaryTest(unittest.TestCase):
         self.assertEqual(self.subject.state["failure"]["type"], "worker_protocol")
         self.assertIsNone(self.subject.state["failure"]["resume_at"])
 
+    def test_cybersecurity_substitute_keeps_the_parent_review_pending(self):
+        unit = state.current_unit(self.subject.state)
+        parent = runners.RunnerResult("{}", 0, 0.3)
+        self.assertTrue(self.subject._mark_busy(
+            "parent-review", "review_round", "claude", unit=unit
+        ))
+        self.assertTrue(self.subject._update_busy_accounting(parent))
+        parent_id = self.subject._read_busy()["call_id"]
+
+        def refuse(_prompt):
+            raise runners.ProviderResponseError(
+                "This content was flagged for possible cybersecurity risk."
+            )
+
+        def check_parent(_workspace):
+            pending, = self.subject._read_busy()["pending_calls"]
+            self.assertEqual(pending["call_id"], parent_id)
+            self.assertTrue(pending["completed"])
+
+        rating = {
+            "status": "ok", "kind": "reclassify", "drift_risk": "low",
+            "drift_damage": "low", "reason": "Minor local inconvenience.",
+        }
+        self.subject.config["error_classifier"] = True
+        self.subject.runner = ConfiguredQuestionMockRunner([
+            {"expect_kind": "reclassify", "response": refuse},
+            {"expect_kind": "reclassify", "response": rating,
+             "side_effect": check_parent},
+            {"expect_kind": "reclassify", "response": rating},
+        ])
+        finding = {
+            "id": "F1", "severity": "P3", "summary": "Ambiguous text.",
+            "validity": {}, "plain": "A builder can read it two ways.",
+            "example": "One builder chooses the wrong branch.",
+        }
+        debt, _ = self.subject._partition_defer_candidates(
+            unit, [(finding, "claude"), (dict(finding, id="F2"), "claude")],
+            parent_call=("review_round", "claude", parent),
+        )
+
+        self.assertEqual([d["cleared_by"] for d in debt], ["claude", "codex"])
+        self.assertEqual(
+            [c["family"] for c in self.subject.runner.call_meta],
+            ["codex", "claude", "codex"],
+        )
+
     def test_provider_started_rating_transport_failure_is_recoverable(self):
         failure = runners.ProviderResponseError("service unavailable")
         self.subject.runner = RaisingRunner(failure)

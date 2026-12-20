@@ -2148,7 +2148,8 @@ def _effective(home, session, material, families):
 
 
 def resolve(home, session, role, index=1, round=1, material=None, brief=None,
-            families=(), review_breadth=None, rigor=_INHERIT_RIGOR, effort=None):
+            families=(), review_breadth=None, rigor=_INHERIT_RIGOR, effort=None,
+            substitute_for=None):
     """Staff one call: who runs it, on which model, at which effort.
 
     *session* is a stored session id, *role* one of :data:`ROLES`, *index*
@@ -2162,6 +2163,8 @@ def resolve(home, session, role, index=1, round=1, material=None, brief=None,
     An optional *effort* replaces only this call's final effort, keeping the
     resolved family and model. It must belong to that family's effort ladder;
     omission leaves the ordinary tuning and step-up rules unchanged.
+    `substitute_for` selects another available family for this call alone.
+    Reviews use the other seat from the double-review cycle.
     ``review_breadth="independent"`` staffs an individual review outside a
     convergence cycle: assigned seats still apply, but different calls need
     not use distinct families (for example, Duel's two candidate reviews).
@@ -2210,8 +2213,30 @@ def resolve(home, session, role, index=1, round=1, material=None, brief=None,
                 )
     elif not _honours_distinct_families(effective, role):
         raise _unsatisfiable(effective, role)
-    slot = _running_slot(
-        _slot_for(effective.layers, role, index), effective.available)
+    if substitute_for is not None:
+        # A refused call keeps its role, round and effort. Select a different
+        # available family without changing any assignment in the session.
+        candidates = effective.available
+        if role == "review":
+            seats, _ = _review_cycle_for_breadth(effective, 2)
+            candidates = [
+                _running_slot(_slot_for(effective.layers, role, seat),
+                              effective.available)
+                for seat in seats
+            ]
+        alternatives = {
+            effective.document["families"][slot]["name"]: slot
+            for slot in candidates
+            if effective.document["families"][slot]["name"] != substitute_for
+        }
+        if not alternatives:
+            raise StaffingConditionError(
+                STAFFING_UNAVAILABLE, "no alternative to %s" % substitute_for
+            )
+        slot = alternatives.get("claude") or next(iter(alternatives.values()))
+    else:
+        slot = _running_slot(
+            _slot_for(effective.layers, role, index), effective.available)
     family = effective.document["families"][slot]
     if effort is not None and effort not in family["efforts"]:
         raise StaffingError(

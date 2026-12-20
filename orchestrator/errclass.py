@@ -130,6 +130,15 @@ _PATTERNS = (
 # content and must not be pattern-typed.
 MAX_CLASSIFIABLE_CHARS = 600
 
+
+def is_cybersecurity_refusal(exc):
+    """Match the provider's refusal banner, never a review or a classifier vote."""
+    return isinstance(exc, runners.RunnerError) and bool(re.search(
+        r"\bflagged for (?:possible|potential) cybersecurity risk\b",
+        str(exc), re.IGNORECASE,
+    ))
+
+
 # Reset-time extraction for quota messages: "resets at 00:37",
 # "try again at 3:15 PM", "resets 4pm", "available again at 16:00",
 # and codex's dated form "try again at Jul 11th, 2026 12:26 AM" — the

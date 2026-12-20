@@ -1016,6 +1016,11 @@ def family_rounds(unit, family):
     return [r for r in unit["rounds"] if r["family"] == family]
 
 
+def review_family(round_rec):
+    """The review turn covered by this report. `family` always names its author."""
+    return round_rec.get("review_for_family", round_rec["family"])
+
+
 # enter_fix_episode logs this suffix on the episode-root transition; the
 # origin source_type ("round"/"seal"/"verification"/a gap-repair key) is
 # the prefix. Reconstructing origin_type from it lets pre-feature episodes
@@ -1257,9 +1262,9 @@ def _first_review_chain(rounds, families):
         if r.get("invalidated"):
             continue
         if r["kind"] == "review_round":
-            if r["family"] == first:
+            if review_family(r) == first:
                 chain = [r] if _round_effectively_clean(r) else []
-            base = r if r["family"] == second else None
+            base = r if review_family(r) == second else None
             expected = r.get("evidence_fingerprint")
         elif base and r["kind"] == "fix_findings":
             # Only recorded fixes may extend the first approval. This also
@@ -1268,7 +1273,7 @@ def _first_review_chain(rounds, families):
                 return [], None
             expected = r["fix_output"]
         elif r["kind"] == "delta_review" and r.get("phase_two_base"):
-            if not (chain and base and r["family"] == first
+            if not (chain and base and review_family(r) == first
                     and base["id"] == r["phase_two_base"]
                     and base.get("delta_base_revision")
                     and base["delta_base_revision"] == r.get("delta_base_revision")
@@ -1336,7 +1341,7 @@ def seal_predicate_reviews(unit, families, current_fingerprint=None):
         revs = [
             (i, r) for i, r in enumerate(rounds)
             if i >= cycle_start
-            and r["family"] == fam and r["kind"] == "review_round"
+            and r["kind"] == "review_round" and review_family(r) == fam
             and not r.get("invalidated")
         ]
         if not revs:
@@ -3234,6 +3239,10 @@ def summary(state, acts_overlay=None, current_review_model=None):
                     {
                         "id": r["id"],
                         "family": r["family"],
+                        **({"review_for_family": r["review_for_family"]}
+                           if r.get("review_for_family") else {}),
+                        **({"substituted_for": r["substituted_for"]}
+                           if r.get("substituted_for") else {}),
                         "model": effective_setting(
                             r["family"], r.get("model"), "model"
                         ),
