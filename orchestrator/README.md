@@ -768,9 +768,10 @@ The seal cites the original Codex approval, each accepted Codex diff and
 the final Claude approval. No additional Claude diff review is needed.
 
 When a provider flags a milestone worker call for possible cybersecurity
-risk, the driver retries that call once on the alternative model for the
-same role, with the original effort. This applies to drafting, implementation,
-fixes, full and delta reviews, ratings, suite checkpoints and merge repair.
+risk, the driver retries that call once on the alternative family. The active
+model set determines that family's model and effort for the same role and
+round. This applies to drafting, implementation, fixes, full and delta
+reviews, ratings, suite checkpoints and merge repair.
 The next call uses its normal assignment. A merge repair can only change
 providers within the same handoff on the original clean revision.
 

@@ -826,12 +826,39 @@ class CybersecurityCallFallback(ReviewCycleTestCase):
         self.assertEqual(subject.state["units"][0]["draft"]["family"], "claude")
         self.assertEqual(subject.runner.script, [])
 
-    def test_substitute_inherits_effort_and_only_covers_the_failed_turn(self):
+    def test_implementation_substitute_uses_its_own_session_tuning(self):
+        document = review_seats_document("implement-effort", ["codex", "claude"])
+        document["tuning"]["medium"]["1"]["implement"] = [2, 5]
+        document["tuning"]["medium"]["2"]["review"] = [1, 3]
+        path = self.bound_to(document)
+        subject = self.driver_for(path, [
+            self.refused("codex", "implement"),
+            step("implement", ok("implement", files_changed=[]), family="claude"),
+        ])
+        stf.edit_session(self.home, self.session_of(path), {
+            "overrides": {"tuning": {"medium": {"2": {"implement": [2, 4]}}}},
+        })
+        subject._call(
+            "codex", "KIND: implement\n", contracts.KIND_IMPLEMENT, "implement",
+            dispatch_resolver=subject._dispatch_for_role("implement"),
+        )
+        first, retry = subject.runner.call_meta
+        self.assertEqual(first["effort"], "max")
+        self.assertEqual(
+            (retry["model"], retry["effort"]), ("claude-opus-5-5", "xhigh")
+        )
+        self.assertEqual(
+            subject._staff("implement"), ("codex", first["model"], "max")
+        )
+
+    def test_substitute_uses_own_review_tuning_and_only_covers_the_failed_turn(self):
         document = stf.default_document_seed()
         document["name"] = "review-effort"
+        # The alternative need not support the original reviewer's xhigh.
+        document["families"]["2"]["efforts"] = ["low", "medium", "high"]
         document["tuning"]["medium"]["2"]["review"] = [1, 2]
         for breadth, efforts in (
-            ("single", ["xhigh"]), ("double", ["xhigh", "medium"])
+            ("single", ["medium"]), ("double", ["medium", "medium"])
         ):
             with self.subTest(breadth=breadth):
                 path = self.bound_to(document, name=breadth)
@@ -905,7 +932,7 @@ class CybersecurityCallFallback(ReviewCycleTestCase):
         subject.step()
         fix = st.load(path)["units"][0]["rounds"][-1]
         self.assertEqual((fix["family"], fix["substituted_for"]), ("claude", "codex"))
-        self.assertEqual((fix["model"], fix["effort"]), ("claude-sonnet-5", "max"))
+        self.assertEqual((fix["model"], fix["effort"]), ("claude-sonnet-5", "medium"))
         # A fresh driver must also use the original fixer's delta assignment.
         resumed = drv.Driver(path, runner=subject.runner, model_profiles_home=self.home)
         self.step_until(resumed, self.sealed)
@@ -915,14 +942,12 @@ class CybersecurityCallFallback(ReviewCycleTestCase):
         self.assertEqual(subject.runner.script, [])
 
     def test_missing_reviewer_or_second_refusal_stops_without_auto_resume(self):
-        for reason in ("unassigned", "unsupported-effort", "refused"):
+        for reason in ("unassigned", "refused"):
             with self.subTest(reason=reason):
                 document = stf.default_document_seed()
                 document["name"] = reason
                 if reason == "unassigned":
                     one_review_seat(document)
-                elif reason == "unsupported-effort":
-                    document["families"]["2"]["efforts"] = ["low", "medium", "high"]
                 assigned = ["codex", "claude"] if reason == "refused" else ["codex"]
                 path = self.bound_to(document, name=document["name"])
                 subject = self.driver_for(

@@ -453,7 +453,8 @@ class TestPhaseTwoCorrections(DriverTestCase):
     def test_substitute_delta_survives_resume_and_requires_the_final_review(self):
         self._after_fix(append_file("core.txt", "fixed\n"))
         write_file(".orchestrator/acts.json", (
-            '{"review_codex":{"model":"gpt-6.2-sol","effort":"xhigh"}}'
+            '{"review_codex":{"model":"gpt-6.2-sol","effort":"xhigh"},'
+            '"review_claude":{"effort":"high"}}'
         ))(self.ws)
 
         def refuse(_workspace):
@@ -473,7 +474,7 @@ class TestPhaseTwoCorrections(DriverTestCase):
         delta = unit["rounds"][-1]
         self.assertEqual(delta["family"], "claude")
         self.assertIsNone(delta["model"])  # Claude uses its CLI default.
-        self.assertEqual(delta["effort"], "xhigh")
+        self.assertEqual(delta["effort"], "high")
         self.assertEqual(delta["review_for_family"], "codex")
         self.assertEqual(delta["phase_two_base"], unit["rounds"][1]["id"])
         self.assertFalse(st.can_open_seal(saved, unit))

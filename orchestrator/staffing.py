@@ -2214,8 +2214,8 @@ def resolve(home, session, role, index=1, round=1, material=None, brief=None,
     elif not _honours_distinct_families(effective, role):
         raise _unsatisfiable(effective, role)
     if substitute_for is not None:
-        # A refused call keeps its role, round and effort. Select a different
-        # available family without changing any assignment in the session.
+        # Keep the role and round. Resolve the alternative family's tuning
+        # without changing any assignment in the session.
         candidates = effective.available
         if role == "review":
             seats, _ = _review_cycle_for_breadth(effective, 2)

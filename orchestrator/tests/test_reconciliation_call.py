@@ -407,7 +407,7 @@ class ReconciliationCallTest(unittest.TestCase):
         self.assertNotIn(canonical_plan.RECONCILIATION_KEY, subject.state["milestone"])
         self.assertEqual(
             [call["effort"] for call in subject.runner.call_meta],
-            ["xhigh", "xhigh"],
+            ["xhigh", "low"],
         )
         result = next(event for event in subject.state["events"]
                       if event["type"] == "merge_repair_result")

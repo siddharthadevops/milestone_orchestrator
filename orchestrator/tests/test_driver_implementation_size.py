@@ -706,22 +706,23 @@ class DriverImplementationSizeTest(unittest.TestCase):
             runner = LiveControlRunner("normal", reply)
             path, driver, _unit = self._ready_driver(ws, runner)
             driver.config["acts"]["implementer"] = {
-                "agent": "codex", "effort": "xhigh",
+                "agent": "codex", "effort": "max",
             }
             driver.config["model_defaults"] = {
-                "claude": {"model": "claude-sonnet-5", "effort": "medium"},
+                "claude": {"model": "claude-opus-5-5", "effort": "xhigh"},
             }
 
             driver.step()
 
             self.assertEqual(
                 [(c["family"], c["effort"]) for c in runner.call_meta],
-                [("codex", "xhigh"), ("claude", "xhigh")],
+                [("codex", "max"), ("claude", "xhigh")],
             )
             self.assertIsNot(runner.controls[0], runner.controls[1])
             unit = st.current_unit(st.load(path))
             self.assertEqual(unit["status"], st.U_PRE_REVIEW_VERIFY)
             self.assertEqual(unit["draft"]["family"], "claude")
+            self.assertEqual(unit["draft"]["model"], "claude-opus-5-5")
             self.assertEqual(unit["draft"]["effort"], "xhigh")
 
     def test_infrastructure_retry_renews_the_live_controller(self):

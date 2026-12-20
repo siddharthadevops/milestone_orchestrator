@@ -184,8 +184,8 @@ class SuiteCheckpointCallTest(unittest.TestCase):
         self.assertIn("passed", note)
         seal.assert_called_once()
         first, retry = subject.runner.call_meta
-        self.assertNotEqual(first["family"], retry["family"])
-        self.assertEqual(first["effort"], retry["effort"])
+        self.assertEqual((first["family"], first["effort"]), ("claude", "max"))
+        self.assertEqual((retry["family"], retry["effort"]), ("codex", "xhigh"))
         self.assertEqual(subject.state["events"][-1]["family"], retry["family"])
         self.assertEqual(subject.runner.calls[0][2], subject.runner.calls[1][2])
 

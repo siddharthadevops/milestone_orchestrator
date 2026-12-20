@@ -6165,7 +6165,7 @@ class Driver(object):
                     etype, resume_at = "cybersecurity_risk", None
                     if substituted_for is None:
                         substitute = self._substitute_dispatch(
-                            call_unit, kind, actual_family, actual_effort
+                            call_unit, kind, actual_family
                         )
                         evidence = "No eligible alternative model."
                     else:
@@ -11491,8 +11491,8 @@ class Driver(object):
         """A review dispatch that re-derives its round when it resolves."""
         return _ReviewSeatDispatch(self, unit, index=index, capped=capped)
 
-    def _substitute_dispatch(self, unit, kind, refused, effort):
-        """Resolve this worker's role on another family at the same effort."""
+    def _substitute_dispatch(self, unit, kind, refused):
+        """Use the alternative family's own model and effort for this role."""
         if kind in contracts.REPORT_KINDS:
             role, number = "review", 1 + _review_rounds_done(unit, refused)
         elif kind == contracts.KIND_RECLASSIFY:
@@ -11509,22 +11509,22 @@ class Driver(object):
                 family = self._opposite(refused)
                 if family == refused or not self.config["commands"].get(family):
                     return None
-                model, default_effort = (
+                model, effort = (
                     self._review_profile(family) if role == "review"
                     else self._family_defaults(family)
                 )
-                return family, model, effort or default_effort
+                return family, model, effort
 
             try:
                 resolution = staffing.resolve(
                     self.model_profiles_home, st.staffing_session(self.state),
                     role, round=number, material=self._milestone_material(),
-                    families=self.config["families_order"], effort=effort,
+                    families=self.config["families_order"],
                     substitute_for=refused,
                     review_breadth=2 if role == "review" else None,
                 )
             except staffing.StaffingError:
-                # No distinct assigned family, or it cannot run this effort.
+                # No eligible alternative for this role.
                 return None
             answer = resolution.answer
             family = answer["agent"]
