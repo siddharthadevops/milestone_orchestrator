@@ -256,6 +256,71 @@ class MilestoneDeepSliceCompositionTest(base.DriverTestCase):
                 "single",
             )
 
+    def test_profile_swap_keeps_the_open_slice_implementation_policy(self):
+        for interrupted in (False, True):
+            with self.subTest(interrupted=interrupted), tempfile.TemporaryDirectory(
+                prefix="milestone-deep-swap-"
+            ) as ws:
+                path = self._fixture(ws)
+                home = Path(path).parent
+                profiles.ensure_seeds(home)
+                state = st.load(path)
+                config = state["config"]
+                config["profile_ref"], config["profile"] = profiles.resolve(
+                    home, "light"
+                )
+                st.save(path, state)
+                runner = runners.MockRunner([
+                    *self._documentation_steps()[:2],  # light has one reviewer
+                    base.step(
+                        contracts.KIND_IMPLEMENT,
+                        base.ok(contracts.KIND_IMPLEMENT, files_changed=["part.py"]),
+                        family="codex",
+                        side_effect=base.write_file("part.py", "VALUE = 1\n"),
+                    ),
+                ])
+                subject = drv.Driver(path, runner=runner)
+                self.step_until(
+                    subject,
+                    lambda s: st.current_unit(s)["kind"] == st.UNIT_SLICE_IMPL,
+                )
+                parent = self._open_parent(subject.state)
+                ref, profile = profiles.resolve(home, "medium")
+                (home / "profile_swap.json").write_text(
+                    json.dumps({"ref": ref, "profile": profile}), encoding="utf-8"
+                )
+                if interrupted:
+                    # Older drivers saved the new defaults, then crashed
+                    # before admitting the child of the original order.
+                    subject._decide_at_strategy_boundary()
+                    provisional = subject.reviewed_work.configure(
+                        st.current_unit(subject.state)
+                    )
+                    self.assertEqual(provisional["review_breadth"], "double")
+
+                resumed = drv.Driver(path, runner=runner)
+                resumed.step()
+                saved = st.load(path)
+                unit = st.current_unit(saved)
+                policy = parent["order"]["configuration"]["implementation"]
+                self.assertEqual(resumed.config["review_breadth"], "double")
+                self.assertEqual(self._open_parent(saved), parent)
+                self.assertEqual(unit["reviewed_policy"], policy)
+                self.assertEqual(resumed._review_families(unit), ["codex"])
+                discarded = [
+                    e["policy"] for e in saved["events"]
+                    if e["type"] == "provisional_reviewed_policy_discarded"
+                ]
+                self.assertEqual(discarded, [provisional] if interrupted else [])
+                child = tasks.related_task(
+                    saved, parent["id"], "implementation", "a"
+                )
+                self.assertEqual(child["id"], unit["reviewed_task_id"])
+                self.assertEqual(child["order"]["configuration"], {
+                    "task_kind": contracts.KIND_IMPLEMENT, **policy,
+                })
+                self.assertEqual(runner.script, [])
+
     def test_brainstorming_production_counts_in_child_and_parent(self):
         with tempfile.TemporaryDirectory(
             prefix="milestone-brainstorm-"

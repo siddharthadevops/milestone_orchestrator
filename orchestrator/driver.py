@@ -732,6 +732,20 @@ class ReviewedWorkLifecycle(object):
         self.host._gate_commit(unit)
         return unit, self.result(unit)
 
+    @staticmethod
+    def production_not_started(unit):
+        return (
+            unit.get("status") == st.U_PENDING
+            and unit.get("draft") is None
+            and unit.get("active_task") is None
+            and unit.get("brainstorming_wait") is None
+            and unit.get("brainstorming_resume") is None
+            and unit.get("preserved_candidate") is None
+            and unit.get("implementation_attempt_snapshot") is None
+            and unit.get("implementation_stabilization") is None
+            and unit.get("pending_wip") is None
+        )
+
     def execute(self, action, before_gate=None, call_preparation=None):
         unit = self.host._unit_by_key(action.params["unit"])
         if unit is None:
@@ -744,15 +758,7 @@ class ReviewedWorkLifecycle(object):
             action.type == A_DRAFT
             and self._production_kind(unit) in tasks.PRODUCER_TASK_KINDS
             and unit.get("reviewed_policy") is None
-            and unit.get("status") == st.U_PENDING
-            and unit.get("draft") is None
-            and unit.get("active_task") is None
-            and unit.get("brainstorming_wait") is None
-            and unit.get("brainstorming_resume") is None
-            and unit.get("preserved_candidate") is None
-            and unit.get("implementation_attempt_snapshot") is None
-            and unit.get("implementation_stabilization") is None
-            and unit.get("pending_wip") is None
+            and self.production_not_started(unit)
         ):
             # ``Driver.step`` holds the state lock around execute. Persist the
             # resolved producer after milestone-owned plan establishment has
@@ -766,7 +772,10 @@ class ReviewedWorkLifecycle(object):
                     None,
                     None,
                 )
-            self._configure_locked(unit)
+            # Deep children inherit the parent order in _do_draft. The
+            # current profile may have changed since that slice opened.
+            if not self.host._deep_slice_composition_active():
+                self._configure_locked(unit)
         was_sealed = unit.get("status") == st.U_SEALED
         note = getattr(self.host, self._HANDLERS[action.type])(
             unit=unit, call_preparation=calls
@@ -4790,6 +4799,26 @@ class Driver(object):
         order, phase, part = self._milestone_deep_child_order(parent, unit)
         policy = copy.deepcopy(order["configuration"])
         policy.pop("task_kind")
+        # Older drivers could persist the live profile's defaults and then
+        # fail before admitting this part. Only that unstarted, unbound
+        # implementation can discard the provisional policy on restart.
+        existing = unit.get("reviewed_policy")
+        if (
+            phase == "implementation"
+            and existing is not None
+            and unit.get("reviewed_task_id") is None
+            and self.reviewed_work.production_not_started(unit)
+            and existing["producer"] == policy["producer"]
+            and tasks.effective_debt_policy(existing)
+            != tasks.effective_debt_policy(policy)
+            and tasks.related_task(self.state, parent["id"], phase, part) is None
+        ):
+            st.append_event(
+                self.state, "provisional_reviewed_policy_discarded",
+                unit=st.unit_key(unit), parent=parent["id"],
+                policy=existing,
+            )
+            del unit["reviewed_policy"]
         self.reviewed_work._configure_locked(unit, policy)
         child = tasks.admit_related_task(
             self.state,
