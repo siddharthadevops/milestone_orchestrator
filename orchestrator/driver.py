@@ -93,7 +93,7 @@ DEFAULT_CONFIG = {
     # (runners.WORKFLOW_DISABLED_ENV): the async workflow model is
     # incompatible with the one-shot call contract.
     "model_defaults": {
-        "claude": {"model": "claude-opus-5-5", "effort": "xhigh"},
+        "claude": {"model": "claude-opus-5-6", "effort": "xhigh"},
         "codex": {"model": "gpt-6.2-sol", "effort": "xhigh"},
     },
     # How each family is PAID FOR, which is what separates the two costs the
@@ -168,7 +168,7 @@ DEFAULT_CONFIG = {
         # avoids silently dropping from max effort to the family default.
         "implementer": {
             "agent": "claude",
-            "model": "claude-opus-5-5",
+            "model": "claude-opus-5-6",
             "effort": "max",
         },
         # The second voice answers the Initial Position, so it is ALWAYS
@@ -181,11 +181,11 @@ DEFAULT_CONFIG = {
         "brainstorming_counterpart": "opposite",
         # The skeleton is drafted, re-drafted, and fixed by one chosen
         # model — skeleton work is high-leverage planning, so it defaults
-        # to claude-opus-5-5 at max effort. Reviews of the skeleton are
+        # to claude-opus-5-6 at max effort. Reviews of the skeleton are
         # unaffected (they use review_codex/review_claude).
         "skeletoner": {
             "agent": "claude",
-            "model": "claude-opus-5-5",
+            "model": "claude-opus-5-6",
             "effort": "max",
         },
         # Who RATES findings for debt deferral: a fixed family (operator
@@ -7028,7 +7028,7 @@ class Driver(object):
     def _builders_desc(self):
         """One line naming the run's REAL downstream builders for the
         drift-risk rater: 'who builds on this artifact' is a fact of the
-        run, not a hypothetical junior — an opus-5-5-at-max implementer reads
+        run, not a hypothetical junior — an opus-5-6-at-max implementer reads
         an ambiguity very differently than the rater's imagined worst case.
 
         Homed, those builders are the session's `draft` and `implement`
@@ -11749,7 +11749,7 @@ class Driver(object):
         skeleton's OWN defaults re-asserted.
 
         The skeleton's declared defaults live in
-        DEFAULT_CONFIG["acts"]["skeletoner"] (claude / claude-opus-5-5 / max),
+        DEFAULT_CONFIG["acts"]["skeletoner"] (claude / claude-opus-5-6 / max),
         but merge_config replaces a whole act entry on a partial override —
         so a panel that customizes only the model drops the agent and
         effort. Left to the generic fallback, a model-only override would

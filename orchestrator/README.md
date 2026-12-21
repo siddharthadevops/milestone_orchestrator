@@ -554,7 +554,7 @@ The Creativity scale is deliberately lighter than implementation staffing:
 Creation and composition use medium at every rigor; evaluation uses xhigh.
 Rigor changes the models, not the effort. The current medium and high presets
 coincide until different models are configured for those tiers.
-Here Luna/Sol are GPT-6 and Sonnet/Opus are Claude Sonnet 5/Opus 5.5. These
+Here Luna/Sol are GPT-6 and Sonnet/Opus are Claude Sonnet 5/Opus 5.6. These
 are starting settings, not runtime model rules: the saved staffing documents
 remain authoritative and editable. Other roles retain their existing tuning.
 
@@ -881,7 +881,7 @@ own delta checks.
 Per-act family policy (config "acts"): fixer is a fixed family name, "self",
 or "opposite" (relative to the act's origin). The
 `skeletoner` act drives all skeleton content work — its draft, re-drafts, and
-fixes — with one operator-chosen model (default claude-opus-5-5/max); only
+fixes — with one operator-chosen model (default claude-opus-5-6/max); only
 skeleton reviews stay on the review families. Phase-one delta checks
 prefer the latest fixer's review seat. Phase two uses the first review
 family's seat. Sealing launches no family worker.

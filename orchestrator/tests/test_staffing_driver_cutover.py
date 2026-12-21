@@ -53,14 +53,14 @@ from orchestrator.tests.test_driver_mock import (
 # What the converted `default` document staffs, so a test says WHY it expects
 # a family rather than repeating a literal.
 
-PLAN = ("claude", "claude-opus-5-5", "max")
+PLAN = ("claude", "claude-opus-5-6", "max")
 DRAFT = ("codex", "gpt-6.2-sol", "xhigh")
-IMPLEMENT = ("claude", "claude-opus-5-5", "max")
+IMPLEMENT = ("claude", "claude-opus-5-6", "max")
 FIX = ("codex", "gpt-6.2-sol", "xhigh")
 CLASSIFY = ("codex", "gpt-6.2-sol", "xhigh")
 # The two `review` seats the converted `default` assigns, in index order.
 REVIEW_1 = ("codex", "gpt-6.2-sol", "xhigh")
-REVIEW_2 = ("claude", "claude-opus-5-5", "xhigh")
+REVIEW_2 = ("claude", "claude-opus-5-6", "xhigh")
 
 SLICE_PLAN = {
     "slices": [{
@@ -845,7 +845,7 @@ class CybersecurityCallFallback(ReviewCycleTestCase):
         first, retry = subject.runner.call_meta
         self.assertEqual(first["effort"], "max")
         self.assertEqual(
-            (retry["model"], retry["effort"]), ("claude-opus-5-5", "xhigh")
+            (retry["model"], retry["effort"]), ("claude-opus-5-6", "xhigh")
         )
         self.assertEqual(
             subject._staff("implement"), ("codex", first["model"], "max")

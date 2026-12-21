@@ -709,7 +709,7 @@ class DriverImplementationSizeTest(unittest.TestCase):
                 "agent": "codex", "effort": "max",
             }
             driver.config["model_defaults"] = {
-                "claude": {"model": "claude-opus-5-5", "effort": "xhigh"},
+                "claude": {"model": "claude-opus-5-6", "effort": "xhigh"},
             }
 
             driver.step()
@@ -722,7 +722,7 @@ class DriverImplementationSizeTest(unittest.TestCase):
             unit = st.current_unit(st.load(path))
             self.assertEqual(unit["status"], st.U_PRE_REVIEW_VERIFY)
             self.assertEqual(unit["draft"]["family"], "claude")
-            self.assertEqual(unit["draft"]["model"], "claude-opus-5-5")
+            self.assertEqual(unit["draft"]["model"], "claude-opus-5-6")
             self.assertEqual(unit["draft"]["effort"], "xhigh")
 
     def test_infrastructure_retry_renews_the_live_controller(self):

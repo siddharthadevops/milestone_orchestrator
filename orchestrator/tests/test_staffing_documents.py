@@ -416,7 +416,7 @@ def stored_default_shaped(name="stored-default"):
                                 "effort": "max"},
                 "fixer": "codex",
                 # The counterpart model — pinned here and nowhere else.
-                "brainstorming_counterpart": {"model": "claude-opus-5-5",
+                "brainstorming_counterpart": {"model": "claude-opus-5-6",
                                               "effort": "max"},
                 "consultation": "opposite",
                 "reclassifier": {"agent": "codex", "effort": "xhigh"},
@@ -463,20 +463,20 @@ def claude_lead_shaped(name="claude-lead"):
                 "reclassifier": {"agent": "codex", "effort": "medium"},
             },
             "medium": {
-                "skeletoner": {"agent": "claude", "model": "claude-opus-5-5",
+                "skeletoner": {"agent": "claude", "model": "claude-opus-5-6",
                                "effort": "max"},
                 "drafter": {"agent": "claude", "effort": "xhigh"},
-                "implementer": {"agent": "claude", "model": "claude-opus-5-5",
+                "implementer": {"agent": "claude", "model": "claude-opus-5-6",
                                 "effort": "max"},
                 "fixer": {"agent": "claude", "effort": "xhigh"},
                 "consultation": "opposite",
                 "reclassifier": {"agent": "codex", "effort": "xhigh"},
             },
             "high": {
-                "skeletoner": {"agent": "claude", "model": "claude-opus-5-5",
+                "skeletoner": {"agent": "claude", "model": "claude-opus-5-6",
                                "effort": "max"},
                 "drafter": {"agent": "claude", "effort": "max"},
-                "implementer": {"agent": "claude", "model": "claude-opus-5-5",
+                "implementer": {"agent": "claude", "model": "claude-opus-5-6",
                                 "effort": "max"},
                 "fixer": {"agent": "claude", "effort": "max"},
                 "review_codex": {"effort": "max"},
@@ -671,7 +671,7 @@ class StaffingConversionTest(unittest.TestCase):
         """
         expected_models = {
             "codex": ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"],
-            "claude": ["claude-sonnet-5", "claude-opus-5-5"],
+            "claude": ["claude-sonnet-5", "claude-opus-5-6"],
         }
         expected_efforts = ["low", "medium", "high", "xhigh", "max"]
 
@@ -714,7 +714,7 @@ class StaffingConversionTest(unittest.TestCase):
                     if f["name"] == "claude")
         self.assertEqual(
             document["families"][slot]["models"],
-            ["claude-sonnet-5", "claude-opus-5-5", "claude-nova-9"])
+            ["claude-sonnet-5", "claude-opus-5-6", "claude-nova-9"])
         self.assertEqual(
             document["families"][slot]["efforts"],
             ["low", "medium", "high", "xhigh", "max", "extreme"])

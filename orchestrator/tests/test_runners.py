@@ -2796,7 +2796,7 @@ class TestApplyModelEffort(unittest.TestCase):
             d["codex"], {"model": "gpt-6.2-sol", "effort": "xhigh"}
         )
         self.assertEqual(d["claude"],
-                         {"model": "claude-opus-5-5", "effort": "xhigh"})
+                         {"model": "claude-opus-5-6", "effort": "xhigh"})
 
     def test_no_placeholder_no_flag_ignores_overrides(self):
         from orchestrator.runners import apply_model_effort

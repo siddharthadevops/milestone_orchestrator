@@ -155,7 +155,7 @@ class CreativityRolesTest(unittest.TestCase):
                 first = ("gpt-6-luna" if name == "codex"
                          else "claude-sonnet-5")
                 model = ("gpt-6.2-sol" if name == "codex"
-                         else "claude-opus-5-5")
+                         else "claude-opus-5-6")
                 for role in staffing.CREATIVITY_ROLES:
                     expected_effort = ("xhigh" if role == "creativity_evaluate_candidates"
                                        else "medium")

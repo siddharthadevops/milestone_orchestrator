@@ -95,7 +95,7 @@ assert.equal(planPosition({slices: [{id: 30}, {id: 24}], current_unit: 'slice_do
 const shortKind = () => 'review', elapsedClock = () => '1m', WORK_KINDS = {};
 const unit = 'slice_impl-03-d';
 const codex = {id: 'first', kind: 'review_round', family: 'codex', findings: 0};
-const claude = {...codex, family: 'claude', model: 'claude-opus-5-5', effort: 'xhigh'};
+const claude = {...codex, family: 'claude', model: 'claude-opus-5-6', effort: 'xhigh'};
 const live = {current_unit: unit, process: 'running', current_unit_status: 'rounds',
               current_family: 'codex', in_flight: claude};
 const during = unitHistory({unit, rounds: [codex]}, live, true);
@@ -579,7 +579,7 @@ for (const detail of [receipt.call_id, receipt.physical_dispatch.call_context.ba
 assert(!visible(summary).includes('gpt-6.3-astra'));
 const duel = structuredClone(receipt);
 duel.physical_dispatch.call_context = {job: 'author_candidate', candidate_id: 'a', round: 2};
-Object.assign(duel.physical_dispatch, {family: 'claude', model: 'claude-opus-5-5', effort: 'high'});
+Object.assign(duel.physical_dispatch, {family: 'claude', model: 'claude-opus-5-6', effort: 'high'});
 summary = callSummary(taskPhysicalCalls({status: 'running', history: [duel]}));
 assert(visible(summary).includes('author candidate · candidate A · round 2'));
 assert(visible(summary).includes('Opus-H'));
