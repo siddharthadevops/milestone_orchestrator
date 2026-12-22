@@ -15,6 +15,20 @@ from orchestrator.runners import RunnerError, SubprocessRunner
 from orchestrator.task_execution import ExecutionBusy, TaskExecutionLease
 
 
+# A live answer counts only once its turn is over: the session runs, answers
+# this exact prompt and goes idle. Fake CLIs start with this and use finish().
+LIVE_TURN = r'''
+import json, sys
+prompt = json.loads(sys.stdin.readline())
+def finish(result):
+    state = {"type": "system", "subtype": "session_state_changed"}
+    for event in (dict(state, state="running"),
+                  dict(result, user_message_uuid=prompt["uuid"]),
+                  dict(state, state="idle")):
+        print(json.dumps(event), flush=True)
+'''
+
+
 WORKER = r'''
 import json, os, sys, time
 workspace, mode, live = sys.argv[1:]
@@ -206,7 +220,7 @@ class TaskExecutionLeaseTests(unittest.TestCase):
     def test_live_transport_clears_dispatch_after_success(self):
         from orchestrator.runners import ActiveCallControl
 
-        worker = "import json,sys; sys.stdin.readline(); print(json.dumps({'type':'result','result':'ok'}),flush=True)"
+        worker = LIVE_TURN + "finish({'type': 'result', 'result': 'ok'})\n"
         argv = [sys.executable, "-c", worker]
         with TaskExecutionLease(self.task_dir) as lease:
             runner = SubprocessRunner({}, {}, execution_lease=lease)

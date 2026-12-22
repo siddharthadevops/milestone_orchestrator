@@ -24,6 +24,7 @@ All git activity happens inside tempfile.TemporaryDirectory workspaces —
 NEVER against the canon repository.
 """
 
+import copy
 import json
 import os
 import subprocess
@@ -441,6 +442,9 @@ class TestOverturnedAdjudication(DriverTestCase):
     REJECTION_ID = "skeleton-codex-r1/F1"
 
     def test_overturned_entry_leaves_registry_and_ref_becomes_invalid(self):
+        stale_reference = step("fix_findings", fix_ok([triaged(
+            "F3", "rejected_adjudicated", "wording ambiguous",
+            adjudication_ref=self.REJECTION_ID)]))
         with tempfile.TemporaryDirectory(prefix="orch-adv-") as ws:
             path = init_state(ws, make_config())
             driver = drv.Driver(path, runner=runners.MockRunner([
@@ -470,14 +474,14 @@ class TestOverturnedAdjudication(DriverTestCase):
                                              "\nClarified wording.\n")),
                 step("delta_review", report("delta_review")),
                 # A later re-raise needs NO contests (the entry is gone) —
-                # and a fixer citing the overturned ref fails the run.
+                # and a fixer citing the overturned ref, even after its one
+                # contract correction, fails the run.
                 step("review_round",
                      report("review_round",
                             [finding("F3", "wording ambiguous")]),
                      family="codex"),
-                step("fix_findings", fix_ok([triaged(
-                    "F3", "rejected_adjudicated", "wording ambiguous",
-                    adjudication_ref=self.REJECTION_ID)])),
+                stale_reference,
+                copy.deepcopy(stale_reference),
             ]))
 
             def overturned(s):
@@ -498,8 +502,9 @@ class TestOverturnedAdjudication(DriverTestCase):
             )
             self.assert_failed(
                 path, driver,
-                ["rejected_adjudicated with unknown registry ref",
-                 self.REJECTION_ID],
+                ["contract-violating output twice", "adjudication_ref",
+                 self.REJECTION_ID,
+                 "must name an existing adjudicated rejection"],
                 unit_key="skeleton",
             )
 

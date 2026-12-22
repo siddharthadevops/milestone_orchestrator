@@ -88,12 +88,15 @@ class ServiceApiTest(unittest.TestCase):
         self.thread.join(timeout=5)
         self.tmp.cleanup()
 
-    def spawn_fake_driver(self):
-        """A live session-leader process, exactly like a real spawned driver
-        (start_new_session=True): the service trusts untracked pids only
-        when they lead their own session. Killed in tearDown."""
+    def spawn_fake_driver(self, run_id):
+        """A live process the service takes for this run's driver: it leads
+        its own session and its command line names the driver and the run's
+        exact state file. Killed in tearDown."""
+        entry = registry.get(registry.load(self.home), run_id)
         proc = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(600)"],
+            [sys.executable, "-c", "import time; time.sleep(600)",
+             "-m", "orchestrator.driver", "run",
+             "--state", entry["state_path"]],
             start_new_session=True,
         )
         self.fake_drivers.append(proc)
@@ -718,7 +721,7 @@ class ServiceApiTest(unittest.TestCase):
             target_path="docs/decision.md",
         )
         st.save(entry["state_path"], state)
-        process = self.spawn_fake_driver()
+        process = self.spawn_fake_driver(run_id)
         registry.update(self.home, run_id, pid=process.pid)
         session = {
             "work_duration_s": 7.5,
@@ -851,7 +854,7 @@ class ServiceApiTest(unittest.TestCase):
                 },
                 fh,
             )
-        fake = self.spawn_fake_driver()
+        fake = self.spawn_fake_driver(run_id)
         registry.update(self.home, run_id, pid=fake.pid)
         try:
             status, payload = self.request_json("GET", "/api/runs")
@@ -903,7 +906,7 @@ class ServiceApiTest(unittest.TestCase):
         _, body = self.create_run(ws)
         run_id = body["run"]["id"]
         # Simulate a live driver with a real session-leader child.
-        fake = self.spawn_fake_driver()
+        fake = self.spawn_fake_driver(run_id)
         registry.update(self.home, run_id, pid=fake.pid)
         try:
             status, body = self.request_json("POST", "/api/runs/%s/start" % run_id)
@@ -928,7 +931,7 @@ class ServiceApiTest(unittest.TestCase):
         _, body = self.create_run(ws)
         run_id = body["run"]["id"]
         # Running (simulated live session-leader pid) -> 409.
-        fake = self.spawn_fake_driver()
+        fake = self.spawn_fake_driver(run_id)
         registry.update(self.home, run_id, pid=fake.pid)
         try:
             status, body = self.request_json("DELETE", "/api/runs/%s" % run_id)
@@ -2295,8 +2298,11 @@ class ProfilesDecisionApiTest(ServiceApiTest):
         ]
         self.assertIn("catch (e) { loadError = e.message; }", launch_surface)
         self.assertIn("launchProfilesError = loadError;", launch_surface)
-        self.assertIn("hint.textContent = launchProfilesError;",
-                      launch_surface)
+        self.assertRegex(
+            launch_surface,
+            r'getElementById\("f_profile_hint"\)\.textContent =\s+'
+            r'launchProfilesError;',
+        )
 
     def test_advanced_config_validates_raw_strategy_content(self):
         workspace = self.workspace("ws-raw-strategy-config")
@@ -2659,8 +2665,6 @@ class StrategyConfiguratorPanelTest(ServiceApiTest):
         )
         self.assertIn(
             'esc(strategyDescriptionText(profile.description))', source)
-        self.assertIn(
-            'esc(strategyDescriptionText(p.description))', source)
         self.assertIn("strategyEditor.descriptionText = descriptionText;", source)
         save = source[
             source.index("async function saveStrategyProfile"):

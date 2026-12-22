@@ -31,6 +31,9 @@ with TaskExecutionLease(task_dir) as lease:
         def recorded(pid):
             if mode == "spawn-gap" and index == 1:
                 os.kill(os.getpid(), signal.SIGKILL)
+                # macOS lets this thread run on for a moment. It must never
+                # reach the record whose absence the case is about.
+                threading.Event().wait()
             record(pid)
             with open(os.path.join(directory, "recorded"), "w") as handle:
                 handle.write(str(pid))
@@ -69,8 +72,7 @@ class TaskCallGroupLeaseTests(unittest.TestCase):
         script = "import json,sys\n"
         script += "with open(sys.argv[1], 'a') as handle: handle.write(%r)\n" % (name + "\n")
         if transport == "live":
-            script += "sys.stdin.readline()\n"
-            script += "print(json.dumps(%r), flush=True)\n" % {
+            script += execution_fixture.LIVE_TURN + "finish(%r)\n" % {
                 "type": "result", "is_error": fail,
                 "result": "original failure " + name if fail else payload,
             }
@@ -286,17 +288,18 @@ class GroupRunner(runners.SubprocessRunner):
                  "usage": {"input_tokens": 7, "output_tokens": 3},
                  "total_cost_usd": 0.02}
         if name == "failed":
-            event["subtype"] = "original failure"
+            event["errors"] = ["original failure"]
         script = (
             "import json,os,sys,time\n"
-            + ("sys.stdin.readline()\n" if self.transport == "live" else "sys.stdin.read()\n")
+            + (execution_fixture.LIVE_TURN if self.transport == "live" else "sys.stdin.read()\n")
             + "open(sys.argv[1] + '.started', 'w').close()\n"
             + "while not os.path.exists(sys.argv[1] + '.release'): time.sleep(0.005)\n"
         )
         if name == "failed" and self.transport == "template":
             script += "sys.stderr.write('original failure'); sys.exit(7)\n"
         else:
-            script += "print(json.dumps(%r), flush=True)\n" % event
+            script += ("finish(%r)\n" if self.transport == "live"
+                       else "print(json.dumps(%r), flush=True)\n") % event
         argv = [sys.executable, "-c", script, os.path.join(workspace, label)]
         if self.transport == "live":
             return self._call_live_transport(

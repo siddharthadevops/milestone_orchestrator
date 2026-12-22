@@ -10,6 +10,7 @@ import unittest
 
 from orchestrator.runners import ActiveCallControl, RunnerError, SubprocessRunner
 from orchestrator.task_execution import ExecutionBusy, TaskExecutionLease
+from orchestrator.tests.test_task_execution import LIVE_TURN
 
 
 class TaskPrespawnRecoveryTests(unittest.TestCase):
@@ -32,10 +33,7 @@ class TaskPrespawnRecoveryTests(unittest.TestCase):
     @staticmethod
     def _successful_argv(transport):
         if transport == "live":
-            script = (
-                "import json,sys; sys.stdin.readline(); "
-                "print(json.dumps({'type':'result','result':'ok'}),flush=True)"
-            )
+            script = LIVE_TURN + "finish({'type': 'result', 'result': 'ok'})\n"
         else:
             script = "print('ok')"
         return [sys.executable, "-c", script]

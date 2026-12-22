@@ -18,7 +18,7 @@ VIEW_KEYS = {
     "activity", "work_duration_s", "work_token_usage",
     "work_token_usage_partial", "work_cost", "work_cost_partial",
     "in_flight", "retry",
-    "external_intervention",
+    "external_intervention", "pause_after_round", "paused_after_round",
 }
 class BrainstormingVisualizationTest(unittest.TestCase):
     def setUp(self):

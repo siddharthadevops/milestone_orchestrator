@@ -57,7 +57,13 @@ class MilestoneDeepSliceCompositionTest(base.DriverTestCase):
             state, "gate_commit", unit=st.UNIT_SKELETON,
             sha=revision[:12], message="reviewed skeleton gate",
         )
-        canonical_plan.establish_current_plan(state, "docs/skeleton.md")
+        # New plans may only choose agent_call. Any other producer stands for
+        # a plan accepted before that limit, which the run keeps honouring.
+        with mock.patch.object(
+            tasks, "_MILESTONE_PRODUCER_TASK_EXECUTOR_IDS",
+            ("agent_call", implementation_producer),
+        ):
+            canonical_plan.establish_current_plan(state, "docs/skeleton.md")
         st.ensure_due_unit(state)
         st.save(path, state)
         return path

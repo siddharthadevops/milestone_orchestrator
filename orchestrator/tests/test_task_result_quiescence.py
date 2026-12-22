@@ -11,6 +11,7 @@ from unittest import mock
 
 from orchestrator import registry, runners, task_api
 from orchestrator.task_execution import TaskExecutionLease
+from orchestrator.tests.test_task_execution import LIVE_TURN
 
 
 class TaskResultQuiescenceTests(unittest.TestCase):
@@ -63,8 +64,7 @@ class TaskResultQuiescenceTests(unittest.TestCase):
             "with open(sys.argv[1], 'a') as handle: handle.write('one\\n')\n"
         )
         if transport == "live":
-            script += "sys.stdin.readline()\n"
-            script += "print(json.dumps(%r), flush=True)\n" % {
+            script += LIVE_TURN + "finish(%r)\n" % {
                 "type": "result", "is_error": fail,
                 "result": "native failure sentinel" if fail else payload,
             }

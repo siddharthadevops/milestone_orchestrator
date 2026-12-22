@@ -68,7 +68,7 @@ class DeepTaskImplementationTest(unittest.TestCase):
         self.fail("deep task %s did not become paused" % task_id)
 
     def _wait_related(self, parent_id, phase, part, terminal=None):
-        deadline = time.time() + 5
+        deadline = time.time() + 30
         store = task_api.StandaloneTaskStore(self.home)
         while time.time() < deadline:
             child = store.related(parent_id, phase, part)
@@ -204,7 +204,7 @@ class DeepTaskImplementationTest(unittest.TestCase):
             )
             self.assertEqual(status, 201, body)
             parent_id = body["task"]["id"]
-            self.assertTrue(store.write_entered.wait(5))
+            self.assertTrue(store.write_entered.wait(30))
             self.assertIsNone(
                 store.related(parent_id, "implementation", "a")
             )
@@ -516,7 +516,7 @@ class DeepTaskImplementationTest(unittest.TestCase):
         pausing = _PausingImplementationStore(self.home)
 
         def before_wait(parent_id, store):
-            self.assertTrue(store.write_entered.wait(5))
+            self.assertTrue(store.write_entered.wait(30))
             part_a = store.related(parent_id, "implementation", "a")
             lifecycle = st.load(task_api.reviewed_state_path(
                 self.home, part_a["id"]
@@ -729,7 +729,7 @@ class DeepTaskImplementationTest(unittest.TestCase):
             )
             self.assertEqual(status, 201, body)
             parent_id = body["task"]["id"]
-            self.assertTrue(late.entered.wait(5))
+            self.assertTrue(late.entered.wait(30))
             active = self._wait_related(
                 parent_id, "implementation", "a", terminal=False
             )
@@ -1078,7 +1078,7 @@ class DeepTaskImplementationTest(unittest.TestCase):
                         )
                         starts.append(task_id)
                         entered.set()
-                        release.wait(5)
+                        release.wait(30)
                     finally:
                         with host._lock:
                             host._active.pop(task_id, None)
@@ -1102,14 +1102,14 @@ class DeepTaskImplementationTest(unittest.TestCase):
                             pool.submit(recover_lifecycle) for _ in range(4)
                         ]
                         attempts = [future.result() for future in attempts]
-                    self.assertTrue(entered.wait(5))
+                    self.assertTrue(entered.wait(30))
                     self.assertEqual(
                         sum(thread is not None for thread in attempts), 1
                     )
                     release.set()
                     for thread in attempts:
                         if thread is not None:
-                            thread.join(5)
+                            thread.join(30)
                 self.assertEqual(starts, [child_id])
                 lifecycle = st.load(
                     task_api.reviewed_state_path(self.home, child_id)

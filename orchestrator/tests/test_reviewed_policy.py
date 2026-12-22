@@ -100,6 +100,7 @@ class ReviewedProducerPolicyTest(unittest.TestCase):
                     "configuration": {
                         "max_rounds": contracts.MILESTONE_BRAINSTORMING_ROUNDS,
                         "closure_policy": "majority",
+                        "pause_after_round": False,
                     },
                 },
             )
@@ -195,6 +196,7 @@ class ReviewedProducerPolicyTest(unittest.TestCase):
                     "configuration": {
                         "max_rounds": contracts.MILESTONE_BRAINSTORMING_ROUNDS,
                         "closure_policy": "majority",
+                        "pause_after_round": False,
                     },
                 },
             )
@@ -272,6 +274,7 @@ class ReviewedProducerPolicyTest(unittest.TestCase):
                 {
                     "max_rounds": contracts.MILESTONE_BRAINSTORMING_ROUNDS,
                     "closure_policy": "majority",
+                    "pause_after_round": False,
                 },
             )
 

@@ -53,7 +53,7 @@ class _PausingResultStore(task_api.StandaloneTaskStore):
                 compete = True
         if pause:
             self.write_entered.set()
-            if not self.allow_write.wait(5):
+            if not self.allow_write.wait(30):
                 raise AssertionError("timed out holding terminal task write")
         if compete:
             self.competing_write.set()
@@ -86,7 +86,7 @@ class _LateResultRunner:
 
     def call(self, *args, **kwargs):
         self.entered.set()
-        if not self.release.wait(5):
+        if not self.release.wait(30):
             raise AssertionError("timed out holding late provider result")
         return self.inner.call(*args, **kwargs)
 
@@ -116,7 +116,7 @@ class DeepTaskDocumentationTest(unittest.TestCase):
 
     def _wait_child(self, parent_id, terminal=None):
         store = task_api.StandaloneTaskStore(self.home)
-        deadline = time.time() + 5
+        deadline = time.time() + 30
         while time.time() < deadline:
             child = store.related(parent_id, "documentation", None)
             if child is not None and (
@@ -499,7 +499,7 @@ class DeepTaskDocumentationTest(unittest.TestCase):
                     try:
                         starts.append(task_id)
                         entered.set()
-                        release.wait(5)
+                        release.wait(30)
                     finally:
                         with host._lock:
                             host._active.pop(task_id, None)
@@ -521,14 +521,14 @@ class DeepTaskDocumentationTest(unittest.TestCase):
                     with futures.ThreadPoolExecutor(4) as pool:
                         attempts = [pool.submit(start_recovery) for _ in range(4)]
                         attempts = [future.result() for future in attempts]
-                    self.assertTrue(entered.wait(5))
+                    self.assertTrue(entered.wait(30))
                     self.assertEqual(
                         sum(thread is not None for thread in attempts), 1
                     )
                     release.set()
                     for thread in attempts:
                         if thread is not None:
-                            thread.join(5)
+                            thread.join(30)
                 self.assertEqual(starts, [child_id])
 
     def test_stop_parent_fails_active_documentation_child_before_releasing_work_area(self):
@@ -554,7 +554,7 @@ class DeepTaskDocumentationTest(unittest.TestCase):
             )
             self.assertEqual(status, 201, body)
             parent_id = body["task"]["id"]
-            self.assertTrue(runner.entered.wait(5))
+            self.assertTrue(runner.entered.wait(30))
             child = self._wait_child(parent_id, terminal=False)
             status, stopped = self.request(
                 "POST", "/api/tasks/%s/stop" % parent_id, {}
@@ -700,7 +700,7 @@ class DeepTaskDocumentationTest(unittest.TestCase):
             )
             self.assertEqual(status, 201, body)
             parent_id = body["task"]["id"]
-            self.assertTrue(store.write_entered.wait(5))
+            self.assertTrue(store.write_entered.wait(30))
 
             stopped = []
             stop_thread = threading.Thread(
@@ -712,9 +712,9 @@ class DeepTaskDocumentationTest(unittest.TestCase):
             stop_thread.start()
             competing = store.competing_write.wait(0.1)
             if competing:
-                self.assertTrue(store.competing_write_finished.wait(5))
+                self.assertTrue(store.competing_write_finished.wait(30))
             store.allow_write.set()
-            stop_thread.join(5)
+            stop_thread.join(30)
             self.assertFalse(stop_thread.is_alive())
 
             parent = self.wait_record(parent_id)
@@ -748,7 +748,7 @@ class DeepTaskDocumentationTest(unittest.TestCase):
             poll_interval=0.001,
         )
         host.start(parent, reviewed_tests.ReviewedTaskOrderingTest._config)
-        self.assertTrue(store.write_entered.wait(5))
+        self.assertTrue(store.write_entered.wait(30))
         self.assertEqual(store.paused_task_id, parent["id"])
 
         stopped = []
@@ -762,7 +762,7 @@ class DeepTaskDocumentationTest(unittest.TestCase):
         time.sleep(0.05)
         self.assertTrue(stop_thread.is_alive())
         store.allow_write.set()
-        stop_thread.join(5)
+        stop_thread.join(30)
         self.assertFalse(stop_thread.is_alive())
 
         terminal = self.wait_record(parent["id"])

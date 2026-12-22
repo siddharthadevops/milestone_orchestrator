@@ -392,11 +392,29 @@ class MilestoneSkeletonCompositionTest(base.DriverTestCase):
                 base.step(
                     contracts.KIND_FIX_FINDINGS,
                     base.fix_ok([base.triaged(
-                        "F1",
-                        "rejected_adjudicated",
-                        "first attempt finding",
+                        "F1", "rejected", "first attempt finding",
                         severity="P1",
-                        adjudication_ref="ghost/F9",
+                    )]),
+                    family="codex",
+                ),
+                base.step(
+                    contracts.KIND_REVIEW_ROUND,
+                    base.report(contracts.KIND_REVIEW_ROUND, [base.finding(
+                        "F2", "contested finding", severity="P1",
+                        contests={"rejection_id": "skeleton-codex-r1/F1",
+                                  "new_evidence": "a new fact"},
+                    )]),
+                    family="codex",
+                ),
+                # Closing a contested finding by pointing at the rejection it
+                # contests breaks the protocol and ends the task. A malformed
+                # reply would leave it open for Resume instead.
+                base.step(
+                    contracts.KIND_FIX_FINDINGS,
+                    base.fix_ok([base.triaged(
+                        "F2", "rejected_adjudicated", "contested finding",
+                        severity="P1",
+                        adjudication_ref="skeleton-codex-r1/F1",
                     )]),
                     family="codex",
                 ),
@@ -430,9 +448,13 @@ class MilestoneSkeletonCompositionTest(base.DriverTestCase):
                 subject.state, unit["reviewed_task_id"]
             )
             failed_id = failed["id"]
-            old_review = unit["rounds"][0]["id"]
+            old_reviews = {
+                item["id"] for item in unit["rounds"]
+                if item["kind"] == contracts.KIND_REVIEW_ROUND
+            }
+            self.assertEqual(len(old_reviews), 2)
             self.assertEqual(failed["result"]["status"], "failure")
-            self.assertEqual(failed["result"]["duration_s"], 0.03)
+            self.assertEqual(failed["result"]["duration_s"], 0.05)
             self.assertEqual(subject.state["milestone"]["status"], st.M_FAILED)
             self.assertNotIn(
                 canonical_plan.ANCHOR_KEY, subject.state["milestone"]
@@ -456,7 +478,7 @@ class MilestoneSkeletonCompositionTest(base.DriverTestCase):
             cited = successor["result"]["native_result"]["review_evidence"][
                 "reviews"
             ]
-            self.assertNotIn(old_review, cited)
+            self.assertTrue(old_reviews.isdisjoint(cited))
             self.assertEqual(successor["result"]["duration_s"], 0.03)
             self.assertEqual(
                 tasks.task_accounting(resumed.state, successor_id),
@@ -464,7 +486,7 @@ class MilestoneSkeletonCompositionTest(base.DriverTestCase):
                  for key in tasks.task_accounting(resumed.state, successor_id)},
             )
             self.assertAlmostEqual(
-                st.summary(resumed.state)["work_duration_s"], 0.06
+                st.summary(resumed.state)["work_duration_s"], 0.08
             )
 
     def test_skeleton_convergence_caps_wait_for_operator_retry(self):
@@ -846,6 +868,10 @@ class MilestoneSkeletonCompositionTest(base.DriverTestCase):
             skeleton = subject._find_unit(st.UNIT_SKELETON, None)
             self._until(subject, lambda: skeleton["status"] == st.U_SEALED)
             subject.state["milestone"].pop(st.DEEP_SLICE_COMPOSITION_KEY)
+            # Without the final verification stage, the last gate closes.
+            subject.state["milestone"].pop(
+                st.MILESTONE_VERIFICATION_CADENCE_KEY
+            )
             skeleton_task = tasks.task_records(subject.state)[0]
             document = st.current_unit(subject.state)
             document["status"] = st.U_SEALED

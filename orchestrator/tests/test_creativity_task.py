@@ -833,7 +833,8 @@ class CreativityTaskTest(unittest.TestCase):
                 import json, re, sys
 
                 live = "--input-format" in sys.argv
-                prompt = (json.loads(sys.stdin.readline())["message"]["content"][0]["text"]
+                message = json.loads(sys.stdin.readline()) if live else None
+                prompt = (message["message"]["content"][0]["text"]
                           if live else sys.stdin.read())
                 job = next(job for job in (
                     "create_genes", "compose_candidates", "evaluate_candidates", "expand_genes"
@@ -863,8 +864,14 @@ class CreativityTaskTest(unittest.TestCase):
                 else:
                     reply = replies[job]
                 answer = json.dumps(reply)
-                print(json.dumps({"type": "result", "result": answer, "is_error": False})
-                      if live else answer, flush=True)
+                state = {"type": "system", "subtype": "session_state_changed"}
+                for event in ([
+                    dict(state, state="running"),
+                    {"type": "result", "result": answer, "is_error": False,
+                     "user_message_uuid": message["uuid"]},
+                    dict(state, state="idle"),
+                ] if live else [reply]):
+                    print(json.dumps(event), flush=True)
             '''))
         for family, flags in (("codex", []), ("claude", ["-p"])):
             with self.subTest(family=family):

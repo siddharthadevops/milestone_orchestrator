@@ -364,6 +364,7 @@ class StaffingConformanceTest(driver_cases.StaffingCutoverTestCase):
                 "resolve_current_review_model.answer",
                 "Driver._builders_desc",
                 "Driver._staffing_resolution",
+                "Driver._substitute_dispatch.alternative",
             ],
             "brainstorming": ["_SeatStaffing.__call__"],
             "direct": ["_dispatch"],

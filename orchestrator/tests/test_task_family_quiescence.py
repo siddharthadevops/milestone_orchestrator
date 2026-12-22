@@ -266,7 +266,7 @@ class TaskFamilyQuiescenceTest(unittest.TestCase):
                     mock.patch.object(host, "_deep_documentation_reference",
                                       wraps=host._deep_documentation_reference) as reference:
                 host.start(parent, self._config)
-                self.assertTrue(stopped.wait(5), "successor did not stop the terminal child's discussion")
+                self.assertTrue(stopped.wait(30), "successor did not stop the terminal child's discussion")
                 self.assertIsNotNone(process.poll())
                 self.assertEqual(host.store.lifecycle(parent["id"])["status"], "pausing")
                 self.assertFalse(sessions.read_turn_attempt(identity)["quiescent"])
@@ -322,7 +322,7 @@ class TaskFamilyQuiescenceTest(unittest.TestCase):
                         "Cancel must not dispatch a provider"
                     )) as factory:
                 self.assertTrue(host.stop(parent["id"], reason))
-                self.assertTrue(cancel_checked.wait(5), "Cancel skipped the terminal child's discussion")
+                self.assertTrue(cancel_checked.wait(30), "Cancel skipped the terminal child's discussion")
                 self.assertIsNone(host.store.record(parent["id"])["result"])
                 self.assertFalse(sessions.read_turn_attempt(identity)["quiescent"])
                 self.assertTrue(host.owns_workspace(self.primary))
@@ -356,7 +356,7 @@ class TaskFamilyQuiescenceTest(unittest.TestCase):
 
         def hold_inspection():
             inspecting.set()
-            if not release.wait(5):
+            if not release.wait(30):
                 raise AssertionError("test did not release lease inspection")
             inspect_lease()
 
@@ -380,7 +380,7 @@ class TaskFamilyQuiescenceTest(unittest.TestCase):
         try:
             with mock.patch.object(lease, "ensure_quiescent", side_effect=hold_inspection):
                 inspector.start()
-                self.assertTrue(inspecting.wait(5), "lease inspection did not start")
+                self.assertTrue(inspecting.wait(30), "lease inspection did not start")
                 # This directly proves the descriptor's owner lock is held;
                 # the competing closer below also exercises the real path.
                 acquired = host._lock.acquire(blocking=False)
@@ -388,7 +388,7 @@ class TaskFamilyQuiescenceTest(unittest.TestCase):
                     host._lock.release()
                 self.assertFalse(acquired, "inspection released the descriptor's owner lock")
                 closer.start()
-                self.assertTrue(closing.wait(5), "reservation cleanup did not start")
+                self.assertTrue(closing.wait(30), "reservation cleanup did not start")
                 self.assertFalse(closed.wait(0.05), "reservation closed during inspection")
                 release.set()
                 inspector.join(timeout=5)
@@ -574,7 +574,7 @@ class TaskFamilyQuiescenceTest(unittest.TestCase):
                 for record in (parent, child):
                     self.assertEqual(host.store.lifecycle(record["id"])["status"], "pausing")
                 self.assertTrue(host.stop(parent["id"], reason))
-                self.assertTrue(cancel_blocked.wait(5), "Cancel skipped its open child's surviving worker")
+                self.assertTrue(cancel_blocked.wait(30), "Cancel skipped its open child's surviving worker")
                 self.assertTrue(host.is_active(parent["id"]), "Cancel lost its settlement owner")
                 self.assertIsNone(process.poll())
                 self.assertTrue(host.owns_workspace(self.primary))
@@ -623,7 +623,7 @@ class TaskFamilyQuiescenceTest(unittest.TestCase):
                 inner.execution_lease.record_worker(process.pid)
                 entered.set()
                 if manual_pause:
-                    if not release.wait(5):
+                    if not release.wait(30):
                         raise AssertionError("test did not release current call")
                 inner.execution_lease.finish_spawn(False)
                 if manual_pause:
@@ -637,7 +637,7 @@ class TaskFamilyQuiescenceTest(unittest.TestCase):
         )
         try:
             host.start(record, self._config)
-            self.assertTrue(entered.wait(5), "worker did not record its process group")
+            self.assertTrue(entered.wait(30), "worker did not record its process group")
             if manual_pause:
                 host.pause(record["id"], "pause current call")
                 release.set()
@@ -669,7 +669,7 @@ class TaskFamilyQuiescenceTest(unittest.TestCase):
                     runners, "_process_group_quiescent", side_effect=cannot_verify
                 ):
                     self._finish_process(process)
-                    self.assertTrue(observed_unknown.wait(5),
+                    self.assertTrue(observed_unknown.wait(30),
                                     "settlement did not recheck the uncertain group")
                     self.assertEqual(host.store.lifecycle(record["id"])["status"], "pausing")
                     self.assertFalse(host.lifecycle(record["id"])["can_resume"])

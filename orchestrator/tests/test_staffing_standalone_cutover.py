@@ -1374,7 +1374,8 @@ class TaskCompatibilityBoundaryTest(StandaloneCutoverTestCase):
                         bs_tasks.lifecycle.
                         CURRENT_PROFILE_TASK_CALLER_PREFIX,
                     ),
-                    {"staffing_selection": {"session": expected}},
+                    {"staffing_selection": {"session": expected},
+                     "resume_round_pause": True},
                 )
 
                 # Initial start: the discussion itself owns production and

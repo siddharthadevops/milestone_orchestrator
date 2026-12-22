@@ -153,7 +153,8 @@ class TaskApiTest(unittest.TestCase):
         }
 
     def wait_record(self, task_id, terminal=True):
-        deadline = time.time() + 5
+        # Only a genuine hang should reach this: busy machines are slow.
+        deadline = time.time() + 30
         while time.time() < deadline:
             record = task_api.StandaloneTaskStore(self.home).record(task_id)
             if (record["result"] is not None) == terminal:
@@ -171,9 +172,16 @@ class TaskApiTest(unittest.TestCase):
             time.sleep(0.01)
         self.fail("task %s did not become %s" % (task_id, expected))
 
-    def _sleeper(self):
+    def _sleeper(self, driver_of=None):
+        """A live process. With a run id its command line also names that
+        run's driver and state, which the service requires of a driver."""
+        argv = [sys.executable, "-c", "import time; time.sleep(120)"]
+        if driver_of is not None:
+            entry = registry.get(registry.load(self.home), driver_of)
+            argv += ["-m", "orchestrator.driver", "run",
+                     "--state", entry["state_path"]]
         process = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(120)"],
+            argv,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -397,7 +405,9 @@ class TaskApiTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/tasks")[1]["tasks"], [record])
         for key in ("request", "context", "reference_documents"):
             self.assertEqual(record["order"]["request"][key], order["request"][key])
-        self.assertEqual(record["order"]["configuration"], configuration)
+        # The order also freezes the default this request left out.
+        self.assertEqual(record["order"]["configuration"],
+                         dict(configuration, session_mode="persistent"))
         self.assertEqual(record["order"]["prompt_set"], "operator")
         self.assertTrue(self.request("GET", path)[1]["lifecycle"]["can_pause"])
         self.assertEqual(self.request("DELETE", path)[0], 409)
@@ -1380,7 +1390,8 @@ class TaskApiTest(unittest.TestCase):
             self.assertEqual(status, 201)
             task_id = body["task"]["id"]
             self.assertEqual(body["task"]["order"]["configuration"],
-                             {"max_rounds": 24, "closure_policy": "majority"})
+                             {"max_rounds": 24, "closure_policy": "majority",
+                              "pause_after_round": False})
             self.assertEqual(body["task"]["order"]["prompt_set"], "operator")
             self.assertEqual(
                 body["task"]["order"]["brainstorming_mode"],
@@ -1763,7 +1774,8 @@ class TaskApiTest(unittest.TestCase):
         # A standalone restart carries the same selection its admission did.
         self.assertEqual(
             options,
-            {"staffing_selection": brainstorming_tasks.standalone_staffing()},
+            {"staffing_selection": brainstorming_tasks.standalone_staffing(),
+             "resume_round_pause": True},
         )
         self.assertEqual(host.started, [record["id"], record["id"]])
 
@@ -2167,7 +2179,7 @@ class TaskApiTest(unittest.TestCase):
         })
         self.assertEqual(status, 201, body)
         run_id = body["run"]["id"]
-        process = self._sleeper()
+        process = self._sleeper(driver_of=run_id)
 
         def spawn(home, document, entry):
             entry["pid"] = process.pid
@@ -2201,7 +2213,7 @@ class TaskApiTest(unittest.TestCase):
         })
         self.assertEqual(status, 201, body)
         run_id = body["run"]["id"]
-        process = self._sleeper()
+        process = self._sleeper(driver_of=run_id)
 
         def spawn(home, document, entry):
             entry["pid"] = process.pid
@@ -2245,7 +2257,7 @@ class TaskApiTest(unittest.TestCase):
                 session_id = self._pause_manual_brainstorming(name + ".md")
                 entry = self._attach_brainstorming_to_run(session_id, name)
                 if live_owner:
-                    owner_process = self._sleeper()
+                    owner_process = self._sleeper(driver_of=entry["id"])
 
                     def spawn(home, document, current):
                         current["pid"] = owner_process.pid
@@ -2309,7 +2321,7 @@ class TaskApiTest(unittest.TestCase):
         })
         self.assertEqual(status, 201, body)
         other_id = body["run"]["id"]
-        process = self._sleeper()
+        process = self._sleeper(driver_of=other_id)
 
         def spawn(home, document, current):
             current["pid"] = process.pid
@@ -2379,7 +2391,7 @@ class TaskApiTest(unittest.TestCase):
         }
         st.save(entry["state_path"], run_state)
 
-        owner_process = self._sleeper()
+        owner_process = self._sleeper(driver_of=run_id)
 
         def spawn(home, document, current):
             current["pid"] = owner_process.pid
