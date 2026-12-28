@@ -996,13 +996,68 @@ def _repair_unterminated(text):
     return None
 
 
+def _envelope_error(text):
+    """Find the first malformed outer object, skipping complete examples."""
+    decoder = json.JSONDecoder()
+    start = text.find("{")
+    while start != -1:
+        try:
+            _, end = decoder.raw_decode(text, start)
+        except json.JSONDecodeError as exc:
+            return start, exc
+        start = text.find("{", end)
+    return None
+
+
+def _repair_extra_finding_brace(start, error):
+    """Remove only the unexpected } immediately after a complete finding.
+
+    The decoder chooses the single edit position. Closing the prefix in
+    isolation proves we are between top-level findings, outside any string.
+    Never search for a different edit that happens to pass validation.
+    """
+    text, pos = error.doc, error.pos
+    if text[pos:pos + 1] != "}" or not text[start:pos].rstrip().endswith("}"):
+        return None
+    if not text[pos + 1:].lstrip().startswith((",", "]")):
+        return None
+    if not _prefix_opens_nothing(text, start):
+        return None
+    def reject_constant(value):
+        raise ValueError("invalid JSON number %s" % value)
+
+    decoder = json.JSONDecoder(
+        object_pairs_hook=_reject_duplicate_keys, parse_constant=reject_constant
+    )
+    try:
+        prefix = decoder.decode(text[start:pos] + "]}")
+        if next(reversed(prefix), None) != "findings":
+            return None
+        repaired = text[:pos] + text[pos + 1:]
+        obj, end = decoder.raw_decode(repaired, start)
+    except ValueError:
+        return None
+    if obj.get("kind") != contracts.KIND_REVIEW_ROUND or obj.get("status") != "ok":
+        return None
+    if "{" in text[:start] or repaired[end:].strip() not in ("", "```"):
+        raise ValueError("ambiguous JSON around the malformed review; return one object")
+    return obj, {"removed": "}", "line": error.lineno, "column": error.colno}
+
+
+def _syntax_diagnostic(error):
+    reason = error.msg
+    if error.doc[error.pos:error.pos + 1] == "}":
+        reason = "unexpected '}' (%s)" % reason
+    return "Invalid JSON at line %d, column %d: %s" % (
+        error.lineno, error.colno, reason
+    )
+
+
 def _extract_contract_output(text, validate, kind=None):
     """Select by contract validity, never by an object's text position.
 
-    Returns (validated_output, closers) — `closers` is None normally, or
-    the delimiter run that recovered an unterminated envelope. Recovery is
-    attempted only for RECOVERABLE_KINDS; every other kind behaves exactly
-    as before."""
+    Returns the validated output and an optional recovery marker. A string
+    records appended delimiters, a mapping records one removed brace."""
     matches = []
     errors = []
     unparseable = None
@@ -1021,15 +1076,21 @@ def _extract_contract_output(text, validate, kind=None):
     # and then truncates its real answer would otherwise have the example
     # silently chosen over the answer. Two viable readings is exactly the
     # ambiguity the caller already refuses.
-    recovered = None
-    repaired = (
-        _repair_unterminated(text) if kind in RECOVERABLE_KINDS else None
-    )
+    recovered = repaired = problem = None
+    if not matches or kind in RECOVERABLE_KINDS:
+        problem = _envelope_error(text or "")
+    if kind in RECOVERABLE_KINDS and problem:
+        repaired = _repair_extra_finding_brace(*problem)
+        if repaired and matches:
+            raise ValueError("ambiguous review: another object satisfies the worker contract")
+        if repaired is None:
+            repaired = _repair_unterminated(text)
     if repaired is not None:
         try:
             recovered = (validate(repaired[0]), repaired[1])
         except contracts.ContractError as exc:
-            errors.append(str(exc))
+            # Only the repaired envelope can explain a missing contract field.
+            errors = [str(exc)]
     if len(matches) + (1 if recovered else 0) > 1:
         raise ValueError(
             "multiple JSON objects satisfy the worker contract; response is ambiguous"
@@ -1038,9 +1099,14 @@ def _extract_contract_output(text, validate, kind=None):
         return matches[0], None
     if recovered:
         return recovered
+    if problem:
+        detail = _syntax_diagnostic(problem[1])
+        if repaired is not None:
+            detail += ". After delimiter recovery: " + errors[-1]
+        raise contracts.ContractError(detail)
     if unparseable is not None and not errors:
         raise unparseable
-    detail = "; ".join(errors) if errors else "no object candidate"
+    detail = "; ".join(dict.fromkeys(errors)) if errors else "no object candidate"
     raise contracts.ContractError("no JSON object satisfies the worker contract: " + detail)
 
 
@@ -3028,20 +3094,26 @@ REPAIR_SUFFIX = (
 )
 
 
-def _note_recovery(result, closers):
+def _note_recovery(result, recovery):
     """Record a delimiter recovery on the result so it cannot pass silently.
 
-    The output WAS malformed and the operator must keep seeing that — the
-    model dropping its closing brace is a real defect worth tracking. What
-    changes is only the price: no retry is spent and no completed review is
-    discarded."""
-    if not closers:
+    Preserve the original output for inspection without attributing another
+    call's cost or time to a local correction."""
+    if not recovery:
+        return
+    if isinstance(recovery, dict):
+        result.recovered = {
+            **recovery,
+            "error": "removed extra '}' after a finding at line %(line)d, "
+                     "column %(column)d (no extra call)" % recovery,
+            "raw_text": result.text,
+        }
         return
     result.recovered = {
         "error": "unterminated JSON object: recovered by appending %r "
-                 "(no repair retry spent)" % closers,
+                 "(no repair retry spent)" % recovery,
         "raw_text": result.text,
-        "closers": closers,
+        "closers": recovery,
     }
 
 
@@ -3614,10 +3686,10 @@ def call_worker(runner, family, prompt, kind, workspace,
     if isinstance(result, ControlledInterruptionResult):
         return None, result
     try:
-        validated, closers = _extract_contract_output(
+        validated, recovery = _extract_contract_output(
             result.text, first_validate, kind
         )
-        _note_recovery(result, closers)
+        _note_recovery(result, recovery)
         return validated, result
     except (ValueError, contracts.ContractError) as exc:
         first_error = str(exc)
@@ -3760,10 +3832,10 @@ def call_worker(runner, family, prompt, kind, workspace,
         }
         return None, result2
     try:
-        validated, closers = _extract_contract_output(
+        validated, recovery = _extract_contract_output(
             result2.text, repair_validate, kind
         )
-        _note_recovery(result2, closers)
+        _note_recovery(result2, recovery)
         # A repaired first strike must not stay invisible: hand the caller
         # what the worker actually returned (prompt/contract tuning needs
         # the malformed text and its cost, not just the happy ending).

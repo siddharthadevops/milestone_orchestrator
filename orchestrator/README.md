@@ -933,6 +933,17 @@ frozen CLI); it is typed as a recoverable timeout and auto-resumed. There is no
 hard wall-clock timeout, so a legitimate long-running test suite is never
 touched. Set the window to zero to disable it.
 
+For a full review (`review_round`), the driver can supply a missing final
+brace or remove one unexpected `}` immediately after a complete finding.
+It checks the entire recovered response against the active contract.
+Duplicate keys and ambiguous replies prevent recovery. The panel records
+the incident and the original text stays in `.run/raw/`. Local recovery
+uses no additional worker call.
+
+If the outer JSON is malformed, the correction request identifies its
+syntax error, line and column. A valid JSON response with a missing field
+still gets the contract's field error.
+
 When a worker returns two malformed contract outputs (the original response
 and the existing single correction), the milestone stops as `worker_output`.
 While the service is running, its existing guard resumes this failure after

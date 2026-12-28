@@ -20,7 +20,7 @@ from orchestrator import runners
 from orchestrator import state as st
 
 from orchestrator.tests.test_driver_mock import (
-    init_state, make_config, ok, report, step, write_file,
+    finding, init_state, make_config, ok, report, step, write_file,
 )
 
 MALFORMED_REVIEW = {"kind": "review_round", "findings": []}   # no "status"
@@ -153,6 +153,31 @@ class MalformedObservabilityTest(unittest.TestCase):
         self.assertEqual(
             rounds[0]["result"]["findings"], served["valid"]["findings"]
         )
+
+    def test_extra_brace_is_logged_and_the_original_review_is_recorded(self):
+        findings = [finding("F1", "First defect", "P2"), finding("F2", "Second defect")]
+        raw = []
+
+        def malformed(prompt):
+            text = json.dumps(report("review_round", findings)(prompt))
+            raw.append(text.replace('}, {"id": "F2"', '}}, {"id": "F2"', 1))
+            return raw[-1]
+
+        state = self._drive(
+            [draft(), step("review_round", malformed, family="codex")],
+            stop=lambda s: self._malformed_events(s),
+        )
+        self.assertIsNone(state["failure"])
+        event, = self._malformed_events(state)
+        self.assertIn("extra '}'", event["error"])
+        self.assertIn("column", event["error"])
+        self.assertIsNone(event["duration_s"])
+        self.assertFalse(event.get("fatal"))
+        with open(os.path.join(self.ws, event["raw_path"]), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), raw[0])
+        first, = state["units"][0]["rounds"]
+        self.assertEqual([f["summary"] for f in first["result"]["findings"]],
+                         ["First defect", "Second defect"])
 
     def test_summary_projects_the_malformed_trail(self):
         state = self._drive(

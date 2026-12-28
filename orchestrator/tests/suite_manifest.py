@@ -47,6 +47,7 @@ CHECKPOINT_MODULES = (
     "orchestrator.tests.test_prompt_set_binding",
     "orchestrator.tests.test_prompt_sets",
     "orchestrator.tests.test_registry",
+    "orchestrator.tests.test_review_brace",
     "orchestrator.tests.test_run_init",
     "orchestrator.tests.test_service_fixes",
     "orchestrator.tests.test_service_fs",
