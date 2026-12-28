@@ -688,6 +688,10 @@ def prepare(
         artifact_type=artifact_type,
         prompt_validator=validate_selected,
     )
+    base_consumer_instructions += prompts.test_placement_instructions(
+        job, prompt_set, resolution.prompt_set_fallback,
+        lead=lead, artifact_type=artifact_type,
+    )
     bound = prompt_contracts.bind(
         resolution.prompt,
         consumer_sections=consumer_sections,

@@ -579,6 +579,9 @@ def prepare(
         prompt_set=prompt_set,
         prompt_validator=validate_judgment_prompt,
     )
+    runtime_instructions += prompts.test_placement_instructions(
+        job, prompt_set, resolution.prompt_set_fallback
+    )
     bound = prompt_contracts.bind(
         resolution.prompt,
         consumer_sections=consumer_sections,

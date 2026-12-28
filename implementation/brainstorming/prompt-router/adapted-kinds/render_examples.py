@@ -276,7 +276,8 @@ def render_kind(kind, spec):
         prompt = prompt_contracts.bind(
             prompt,
             consumer_sections=(prompts.need_rethink_output_section(),),
-            consumer_instructions=(prompts.need_rethink_instruction(kind),),
+            consumer_instructions=(prompts.need_rethink_instruction(kind),)
+            + prompts.test_placement_instructions(spec['route']['job'], PROMPT_SET.name, None),
         ).prompt
     blocks = [render_unit(unit, values) for unit in prompt['instructions']]
     questions = prompt['questions']

@@ -35,6 +35,7 @@ CHECKPOINT_MODULES = (
     "orchestrator.tests.test_ledgers",
     "orchestrator.tests.test_model_profile_runtime",
     "orchestrator.tests.test_model_profiles",
+    "orchestrator.tests.test_placement_prompts",
     "orchestrator.tests.test_plan_reconciliation",
     "orchestrator.tests.test_pricing",
     "orchestrator.tests.test_producer_selection",

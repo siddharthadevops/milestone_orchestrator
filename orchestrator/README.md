@@ -833,6 +833,20 @@ state; dirty reviews queue their findings for the FIX LOOP:
       -> green -> AMEND into the working commit
       -> full review by the family whose phase is in progress
 
+### Test placement
+
+The `default` prompts ask authors and fixers to check nearby test files
+before adding a case. Reuse a file focused on the same behavior if it
+will stay within 500 lines or the project's stricter limit. Otherwise
+create a file named for the behavior and verify test discovery. A single
+test that needs more than 500 lines may occupy a file of its own. Include
+the path, final line count and behavior in the environment-fit answer.
+
+Full and delta reviewers check placement only for new cases. Existing
+tests can be corrected in place. The driver adds this guidance when it
+prepares the call, including with previously installed `default` prompts.
+The line count is a prompt instruction and has no effect on the Git meter.
+
 ### Implementation debt
 
 A slice can leave work assigned by the plan to a later slice or delegated

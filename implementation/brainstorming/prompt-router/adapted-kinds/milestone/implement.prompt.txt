@@ -71,6 +71,19 @@ completion and why, including the evidence needed to understand it.
 Do not propose a direction or claim completion.
 If implementation exposes this condition, return `need_rethink` instead of claiming files changed or an implementation cut.
 
+TEST PLACEMENT
+Group tests by behavior. Never add cases to a catch-all file.
+Keep each test file within 500 lines after adding cases. Only a file
+containing a single test that needs more space may exceed 500 lines.
+Respect stricter project limits. Existing tests may be corrected in place.
+Before adding cases, check the scope and line count of nearby files.
+Reuse a focused file for that behavior if it fits. Otherwise create
+a sibling named for the behavior. Avoid numbered parts and duplicate
+fixtures. Leave unrelated tests alone. Verify that the test runner
+discovers the new cases.
+In one environment-fit answer, if present, give the path, final
+line count and behavior of each file receiving new cases.
+
 QUESTIONS (answer each in output, backed by an explanation)
 - machinery_trust: Does the code or tests you delivered defend against machinery we should TRUST — third-party, or our own (e.g. guarding against a missing field in JSON that WE ourselves emit)? A real worry belongs inside the emitting component, not in defenses around it. Answer, backed by a brief description of what you checked and any case found.
 - environment_fit: What standard does the surrounding work live at, and does the code you delivered exceed it anywhere the mandate did not order (e.g. hardening a homemade toy game against code injection)? Answer, backed by a brief description of the surrounding standard and any excess found.

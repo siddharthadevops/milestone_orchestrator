@@ -15,7 +15,7 @@ mechanically and their output discarded.
 import json
 import re
 
-from . import contracts, tasks
+from . import contracts, prompt_sets, tasks
 
 # Bounds for worker-authored text re-rendered into later prompts. The
 # adjudicated-rejections registry is injected into EVERY subsequent
@@ -467,6 +467,33 @@ IMPLEMENTATION_SIZE_GUIDANCE = (
     "this part before opening the next. Never compress, omit, or distort\n"
     "sound work to fit. If the slice is complete, omit `implementation_cut`.\n"
 )
+
+TEST_PLACEMENT_RULE = (
+    "TEST PLACEMENT\n"
+    "Group tests by behavior. Never add cases to a catch-all file.\n"
+    "Keep each test file within 500 lines after adding cases. Only a file\n"
+    "containing a single test that needs more space may exceed 500 lines.\n"
+    "Respect stricter project limits. Existing tests may be corrected in place.\n"
+)
+
+TEST_PLACEMENT_BLOCK = TEST_PLACEMENT_RULE + (
+    "Before adding cases, check the scope and line count of nearby files.\n"
+    "Reuse a focused file for that behavior if it fits. Otherwise create\n"
+    "a sibling named for the behavior. Avoid numbered parts and duplicate\n"
+    "fixtures. Leave unrelated tests alone. Verify that the test runner\n"
+    "discovers the new cases.\n"
+)
+
+TEST_PLACEMENT_EVIDENCE = (
+    "For placement findings, trace the added cases in the diff to their\n"
+    "destination. Cite the path, final line count and behavior to show the\n"
+    "extra maintenance burden. A runtime failure is not required.\n"
+)
+
+TEST_PLACEMENT_REVIEW_BLOCK = TEST_PLACEMENT_RULE + (
+    "Check placement only for cases added by this change. Existing file\n"
+    "size alone is never a finding.\n"
+) + TEST_PLACEMENT_EVIDENCE
 
 SLICE_NOTE_CONTENT_BLOCK = (
     "SLICE NOTE CONTENT\n"
@@ -968,6 +995,7 @@ def _review_quality_block(unit_kind, reform=False):
         # remodel; the reviewer judges scope against the skeleton, not only
         # the slice note.
         parts.append(REMODEL_SCOPE_REVIEW_BLOCK)
+        parts.append(TEST_PLACEMENT_REVIEW_BLOCK)
     return "".join(parts) + "\n"
 
 
@@ -1003,6 +1031,7 @@ def _delta_quality_block(unit_kind, reform=False):
         # full review already scopes against the skeleton; the delta reviewer
         # must judge it by the same authority, not reject it as out-of-note.
         parts.append(REMODEL_SCOPE_REVIEW_BLOCK)
+        parts.append(TEST_PLACEMENT_REVIEW_BLOCK)
     return "".join(parts) + "\n"
 
 
@@ -1012,6 +1041,8 @@ def _fix_quality_block(unit_kind):
     if unit_kind in DOC_UNIT_KINDS:
         parts.append(ALTITUDE_BLOCK)
         parts.append(ALTITUDE_FIX_BLOCK)
+    if unit_kind == "slice_impl":
+        parts.append(TEST_PLACEMENT_BLOCK + TEST_PLACEMENT_EVIDENCE)
     return "".join(parts) + "\n"
 
 
@@ -1617,6 +1648,7 @@ def build_implement(family, workspace, goal, slice_info, note_path,
         "what you touch while working, but do NOT run the repo's full\n"
         "test suite at the end. The driver schedules the full suite only\n"
         "at milestone completion, after all slices have been reviewed.\n"
+        + TEST_PLACEMENT_BLOCK
         + IMPLEMENTATION_SIZE_GUIDANCE
         + REUSE_GATE_BLOCK
         + (REUSE_GATE_REFORM_ADDENDUM if gap_enabled else "")
@@ -1686,7 +1718,7 @@ def build_brainstorming_production(
         scope = _implementation_scope_block(implementation_scope)
         drafting = _updated_design_assignment_block(
             skeleton_path, remodeled, worker_rethink=False
-        )
+        ) + TEST_PLACEMENT_BLOCK
         reuse_posture = ""
     else:
         raise ValueError("Brainstorming production kind is invalid")
@@ -2171,6 +2203,28 @@ def finding_evidence_instruction(kind):
         ],
         "variables": [],
     }
+
+
+def test_placement_instructions(job, prompt_set, fallback, *, lead=True,
+                                artifact_type=None):
+    """Apply the software rule to the selected default, including older installs."""
+    if not lead or (prompt_set != prompt_sets.DEFAULT_SET_NAME and not fallback):
+        return ()
+    if job in ("review_round@slice_impl", "delta_review@slice_impl"):
+        block = TEST_PLACEMENT_REVIEW_BLOCK
+    elif job in ("implement@slice_impl", "fix_findings@slice_impl") or (
+        job == "rethink" and artifact_type == "implementation"
+    ):
+        block = TEST_PLACEMENT_BLOCK
+        if job == "fix_findings@slice_impl":
+            block += TEST_PLACEMENT_EVIDENCE
+        block += (
+            "In one environment-fit answer, if present, give the path, final\n"
+            "line count and behavior of each file receiving new cases.\n"
+        )
+    else:
+        return ()
+    return ({"text": block.splitlines(), "variables": []},)
 
 
 def implementation_obligations_instruction():
