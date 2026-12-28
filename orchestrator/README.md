@@ -66,6 +66,33 @@ State lives at `<workspace>/.orchestrator/state.json`; raw worker outputs at
 the state at `init`; the explicit verification override below changes only
 the commands for subsequent verification.
 
+### Erlang and Elixir for milestones
+
+The primary workspace can pin an exact Erlang/OTP and Elixir pair in a
+`.tool-versions` file at its root. Other tools and additional checkouts
+do not select the runtime.
+
+    erlang 29.2.1
+    elixir 1.20.5-otp-29
+
+The driver records the pair in `milestone.beam_versions`. A panel already
+open during an upgrade can hand off a fresh run without this field, in
+which case the driver reads the pins before its first step. Runs that
+already started without a binding continue to inherit their environment.
+Editing the pins during a run affects the next milestone.
+
+The driver checks local installs under `~/.local/share/beam/` (for example
+`erlang-29.2.1/bin` and `elixir-1.20.5-otp-29/bin`), the standard asdf and
+mise install directories, then Homebrew. It checks the running OTP patch,
+Elixir version and OTP build before starting workers. If the matching pair
+is missing, install it and resume. The orchestrator installs nothing.
+
+The selected directories take precedence for milestone workers, attached
+discussions and the verification worker. Worker-local startup files restore
+that precedence after login profiles in zsh and noninteractive Bash.
+No shell profile on the host is edited. Verification commands should invoke
+`mix` directly, since an explicit PATH override in a command takes precedence.
+
 Disposable agent calls use Codex's `--ephemeral` (or an ephemeral app-server
 thread) and Claude's `--no-session-persistence`. The runner captures the reply
 and usage, then removes temporary output files directly. These calls do not

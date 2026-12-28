@@ -290,6 +290,9 @@ def _json_values_equal(left, right):
 def assert_append_only(old_state, new_state_):
     """Raise HistoryRewriteError if new_state_ rewrites recorded history."""
     missing = object()
+    pins = old_state.get("milestone", {}).get("beam_versions", missing)
+    if pins is not missing and pins != new_state_.get("milestone", {}).get("beam_versions", missing):
+        raise HistoryRewriteError("beam_versions: run binding was modified")
     if old_state.get(PROMPT_SET_KEY, missing) != new_state_.get(
         PROMPT_SET_KEY, missing
     ):

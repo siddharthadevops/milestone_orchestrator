@@ -27,7 +27,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 
-from orchestrator import brainstorming
+from orchestrator import beam, brainstorming
 from orchestrator import brainstorming_coordination as coordination
 from orchestrator import brainstorming_execution as execution
 from orchestrator import driver, errclass, kvstore, pricing, prompt_sets, registry
@@ -2002,6 +2002,7 @@ def create_resolved_session(
     owned_target_path=None,
     staffing_selection=None,
     static_binding=False,
+    beam_versions=None,
 ):
     """Create for an already-resolved milestone without resolving roots again."""
     try:
@@ -2075,6 +2076,7 @@ def create_resolved_session(
             owned_target_path=owned_target_path,
             staffing_selection=staffing_selection,
             static_binding=static_binding,
+            beam_versions=beam_versions,
         )
     except PublicLifecycleError:
         raise
@@ -2094,6 +2096,7 @@ def _create_session_with_context(
     owned_target_path=None,
     staffing_selection=None,
     static_binding=False,
+    beam_versions=None,
 ):
     # `staffing_selection` present — even carrying no session — is what
     # makes this a Staffing Router-backed session: its automatic dispatches
@@ -2123,6 +2126,8 @@ def _create_session_with_context(
         static_binding=static_binding,
         staffing_binding=staffing_binding,
     )
+    if beam_versions:
+        runtime["beam_versions"] = dict(beam_versions)
     store = brainstorming.SessionStore(state_directory(home))
     target_free_repository = brainstorming.target_free_repository_request(
         checked["request"]
@@ -3469,6 +3474,7 @@ def _participant_execution(
     provider = runners.SubprocessRunner(
         runtime["commands"],
         runtime.get("timeouts") or {},
+        env=beam.worker_env(runtime.get("beam_versions")),
         stall_window_s=runtime.get("worker_stall_window_s"),
         stall_min_cpu_s=runtime.get("worker_stall_min_cpu_s"),
         participant_process_factory=participant_process_factory,

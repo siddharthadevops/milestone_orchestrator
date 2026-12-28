@@ -256,6 +256,8 @@ def _launch_repository_session(
     kwargs = {}
     if staffing_selection is not None:
         kwargs["staffing_selection"] = staffing_selection
+    if state.get("milestone", {}).get("beam_versions"):
+        kwargs["beam_versions"] = state["milestone"]["beam_versions"]
     return brainstorming_lifecycle.create_resolved_session(
         service_home(state, active_home),
         body,

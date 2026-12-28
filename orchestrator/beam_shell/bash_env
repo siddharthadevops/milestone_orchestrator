@@ -1,0 +1,7 @@
+if [ -n "$ORCH_BASH_ENV" ] && [ -f "$ORCH_BASH_ENV" ]; then
+  . "$ORCH_BASH_ENV"
+fi
+case "$PATH" in
+  "$ORCH_BEAM_PATH":*) ;;
+  *) export PATH="$ORCH_BEAM_PATH:$PATH" ;;
+esac

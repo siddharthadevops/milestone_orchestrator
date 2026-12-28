@@ -14,6 +14,7 @@ REPOSITORY_ROOT = TESTS_DIR.parents[1]
 CHECKPOINT_MODULES = (
     "orchestrator.tests.test_access",
     "orchestrator.tests.test_author_call_cutover",
+    "orchestrator.tests.test_beam",
     "orchestrator.tests.test_brainstorming_closure",
     "orchestrator.tests.test_brainstorming_coordination",
     "orchestrator.tests.test_brainstorming_execution",

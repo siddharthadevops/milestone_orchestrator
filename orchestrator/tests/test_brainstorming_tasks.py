@@ -220,7 +220,8 @@ class BrainstormingTaskAdapterTest(unittest.TestCase):
         return store, work_area
 
     def test_attached_launch_carries_the_owner_session_and_pins_no_seat(self):
-        state = {}
+        pins = {"erlang": "29.2.1", "elixir": "1.20.5-otp-29"}
+        state = {"milestone": {"beam_versions": pins}}
         selection = {"session": "staffing-session-1"}
         request = self.request(output_directory="out")
         order = self.order(
@@ -248,6 +249,7 @@ class BrainstormingTaskAdapterTest(unittest.TestCase):
             )
 
         self.assertEqual(created["id"], "bs-profile")
+        self.assertEqual(create.call_args.kwargs["beam_versions"], pins)
         body = create.call_args.args[1]
         self.assertEqual(body["request"]["max_rounds"], 24)
         self.assertIs(body["request"]["pause_after_round"], True)

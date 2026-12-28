@@ -721,6 +721,8 @@ def _start_task_exclusive(
         )
         if launcher is not None:
             kwargs["launcher"] = launcher
+        if state.get("milestone", {}).get("beam_versions"):
+            kwargs["beam_versions"] = state["milestone"]["beam_versions"]
         if staffing_selection is not None:
             kwargs["staffing_selection"] = staffing_selection
         else:

@@ -36,7 +36,7 @@ try:
 except ImportError:  # pragma: no cover - non-POSIX: flock degrades to the
     fcntl = None     # staleness check in step(); documented in the README
 
-from . import author_calls, brainstorming, brainstorming_lifecycle
+from . import author_calls, beam, brainstorming, brainstorming_lifecycle
 from . import brainstorming_milestone, canonical_plan
 from . import contracts, errclass, gitops, interpreter, judgment_calls
 from . import kvstore, ledgers
@@ -1353,6 +1353,7 @@ class Driver(object):
             stall_min_cpu_s=self.config.get("worker_stall_min_cpu_s"),
             prompt_recorder=self._record_llm_prompt,
         )
+        self._worker_env_ready = False
         self.reviewed_work = ReviewedWorkLifecycle(self)
         self.milestone_reviewed_calls = (
             MilestoneReviewedWorkCallPreparation(self)
@@ -9430,6 +9431,29 @@ class Driver(object):
         )
         return (None, poll) if inspection_failed else (poll, None)
 
+    def _prepare_worker_env(self):
+        """Bind once, under the run lock, before any worker can be launched."""
+        milestone = self.state["milestone"]
+        if "beam_versions" not in milestone:
+            # A panel already running when the driver was upgraded still
+            # creates the old state shape. Only adopt a never-started run.
+            events = self.state["events"]
+            initial = {"initialized", "project_resolved", "staffing_session_bound"}
+            pristine = (
+                events and events[0]["type"] == "initialized"
+                and all(e["type"] in initial for e in events)
+            )
+            if not pristine and not milestone.get("beam_selection_pending"):
+                return
+            # A failed read adds failure/resume events. It must still be
+            # retried, rather than silently reverting to the parent PATH.
+            milestone["beam_selection_pending"] = True
+            milestone["beam_versions"] = beam.read_pins(self.workspace)
+            del milestone["beam_selection_pending"]
+            self._save()
+        if milestone["beam_versions"] and isinstance(self.runner, runners.SubprocessRunner):
+            self.runner.env = beam.worker_env(milestone["beam_versions"])
+
     def step(self):
         """Execute exactly one action. Returns (action, note).
 
@@ -9445,6 +9469,14 @@ class Driver(object):
             if not acquired:
                 return deferred_poll
             self._assert_not_stale()
+            if not self._worker_env_ready and not self.state.get("failure"):
+                try:
+                    self._prepare_worker_env()
+                except beam.ToolchainError as exc:
+                    st.fail_run(self.state, str(exc), type_="orchestrator")
+                    self._save()
+                    return Action(A_FAILED, reason=str(exc)), str(exc)
+                self._worker_env_ready = True
             # A repository-backed child may publish its accepted plan or task
             # result without appending a milestone event.  Merge that durable
             # state before strategy handling, whose profile cutover may save
@@ -15179,6 +15211,7 @@ def init_run(goal, workspace=None, config=None, state_path=None, name=None,
             )
     state = st.new_state(goal, workspace, config, name=name, slug=slug,
                          project=project_block, prompt_set=prompt_set)
+    state["milestone"]["beam_versions"] = beam.read_pins(workspace)
     # Prospective composition law: an absent key is an already-started run
     # that must finish under the historical direct-skeleton boundary.
     state["milestone"][st.SKELETON_COMPOSITION_KEY] = (
