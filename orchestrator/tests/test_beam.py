@@ -132,6 +132,47 @@ class TestBeam(unittest.TestCase):
                 self.assertEqual(child.stdout.strip().splitlines()[-2:],
                                  ["yes", "29.2.1 1.20.5-otp-29"])
 
+    def test_child_shells_keep_a_command_the_caller_put_first(self):
+        install(self.home, PINS)
+        stand_in = self.root / "stand in"
+        script(stand_in / "mix", "echo stand-in")
+        env = beam.worker_env(PINS)
+        env["PATH"] = str(stand_in) + os.pathsep + env["PATH"]
+        for shell in ("bash", "zsh"):
+            executable = shutil.which(shell)
+            if not executable:
+                continue
+            nested = self.root / ("nested-" + shell)
+            nested.write_text("#!%s\nmix\n" % executable)
+            nested.chmod(0o755)
+            for command in ("mix", '"%s"' % nested):
+                with self.subTest(shell=shell, command=command):
+                    child = subprocess.run(
+                        [executable, "-c", command], cwd=self.ws, env=env,
+                        text=True, capture_output=True, timeout=10,
+                    )
+                    self.assertEqual(child.returncode, 0, child.stderr)
+                    self.assertEqual(child.stdout.strip(), "stand-in")
+
+    def test_child_shells_keep_pins_first_after_existing_startup_files(self):
+        install(self.home, PINS)
+        for shell, startup in (("zsh", ".zshenv"), ("bash", "old_env")):
+            with self.subTest(shell=shell):
+                executable = shutil.which(shell)
+                if not executable:
+                    continue
+                (self.home / startup).write_text('export PATH="$WRONG_BIN:$PATH"\n')
+                with mock.patch.dict(os.environ, {
+                    "BASH_ENV": str(self.home / "old_env"), "WRONG_BIN": str(self.fake),
+                }):
+                    env = beam.worker_env(PINS)
+                child = subprocess.run(
+                    [executable, "-c", "mix"],
+                    cwd=self.ws, env=env, text=True, capture_output=True, timeout=10,
+                )
+                self.assertEqual(child.returncode, 0, child.stderr)
+                self.assertEqual(child.stdout.strip(), "29.2.1 1.20.5-otp-29")
+
     def test_versions_frozen_on_resume_with_no_host_environment_in_state(self):
         install(self.home, PINS)
         write_pins(self.ws, PINS)

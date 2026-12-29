@@ -1,7 +1,14 @@
+# A caller may put its own command ahead of the pins, for example a test with a fake mix.
+# Restore the pins if they were first on entry, or after a login profile reorders PATH.
+case "$PATH" in
+  "$ORCH_BEAM_PATH":*) orch_restore=1 ;;
+  *) if shopt -q login_shell; then orch_restore=1; else orch_restore=; fi ;;
+esac
 if [ -n "$ORCH_BASH_ENV" ] && [ -f "$ORCH_BASH_ENV" ]; then
   . "$ORCH_BASH_ENV"
 fi
-case "$PATH" in
-  "$ORCH_BEAM_PATH":*) ;;
+case "$orch_restore:$PATH" in
+  :*|"1:$ORCH_BEAM_PATH":*) ;;
   *) export PATH="$ORCH_BEAM_PATH:$PATH" ;;
 esac
+unset orch_restore

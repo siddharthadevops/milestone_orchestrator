@@ -90,7 +90,8 @@ is missing, install it and resume. The orchestrator installs nothing.
 The selected directories take precedence for milestone workers, attached
 discussions and the verification worker. Worker-local startup files restore
 that precedence after login profiles in zsh and noninteractive Bash.
-No shell profile on the host is edited. Verification commands should invoke
+Other child shells keep the `PATH` order they receive, so a test can put a
+stand-in `mix` first. No shell profile on the host is edited. Verification commands should invoke
 `mix` directly, since an explicit PATH override in a command takes precedence.
 
 Disposable agent calls use Codex's `--ephemeral` (or an ephemeral app-server
