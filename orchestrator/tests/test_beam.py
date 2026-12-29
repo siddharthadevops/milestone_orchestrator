@@ -154,24 +154,34 @@ class TestBeam(unittest.TestCase):
                     self.assertEqual(child.returncode, 0, child.stderr)
                     self.assertEqual(child.stdout.strip(), "stand-in")
 
-    def test_child_shells_keep_pins_first_after_existing_startup_files(self):
+    def test_startup_files_of_child_shells_only_add_directories_behind(self):
         install(self.home, PINS)
+        other = self.root / "other tools"
+        other.mkdir()
         for shell, startup in (("zsh", ".zshenv"), ("bash", "old_env")):
-            with self.subTest(shell=shell):
-                executable = shutil.which(shell)
-                if not executable:
-                    continue
-                (self.home / startup).write_text('export PATH="$WRONG_BIN:$PATH"\n')
-                with mock.patch.dict(os.environ, {
-                    "BASH_ENV": str(self.home / "old_env"), "WRONG_BIN": str(self.fake),
-                }):
-                    env = beam.worker_env(PINS)
-                child = subprocess.run(
-                    [executable, "-c", "mix"],
-                    cwd=self.ws, env=env, text=True, capture_output=True, timeout=10,
-                )
-                self.assertEqual(child.returncode, 0, child.stderr)
-                self.assertEqual(child.stdout.strip(), "29.2.1 1.20.5-otp-29")
+            executable = shutil.which(shell)
+            if not executable:
+                continue
+            (self.home / startup).write_text(
+                'export PATH="$WRONG_BIN:$PATH"\nexport ORIGINAL_LOADED=yes\n'
+            )
+            with mock.patch.dict(os.environ, {
+                "BASH_ENV": str(self.home / "old_env"), "WRONG_BIN": str(self.fake),
+            }):
+                env = beam.worker_env(PINS)
+            pinned = env["PATH"]
+            for received in (pinned, str(other) + os.pathsep + pinned):
+                with self.subTest(shell=shell, received=received):
+                    child = subprocess.run(
+                        [executable, "-c", 'echo "$ORIGINAL_LOADED"; mix; echo "$PATH"'],
+                        cwd=self.ws, env=dict(env, PATH=received),
+                        text=True, capture_output=True, timeout=10,
+                    )
+                    self.assertEqual(child.returncode, 0, child.stderr)
+                    self.assertEqual(child.stdout.splitlines(), [
+                        "yes", "29.2.1 1.20.5-otp-29",
+                        received + os.pathsep + str(self.fake),
+                    ])
 
     def test_versions_frozen_on_resume_with_no_host_environment_in_state(self):
         install(self.home, PINS)

@@ -1,6 +1,11 @@
-# Keep a command that the caller put ahead of the pins, for example a test with a fake mix.
-# .zprofile restores the pins in login shells, after /etc/zprofile reorders PATH.
-if [[ $PATH == "$ORCH_BEAM_PATH":* ]]; then orch_restore=1; else orch_restore=; fi
+# Keep the order received, because the caller may put its own command first, for example a
+# test with a stand-in mix. The startup file can only add directories behind. Login and
+# interactive shells put the pins first again in .zprofile, .zshrc and .zlogin.
+ORCH_CALLER_PATH=$PATH
 if [[ -r "$ORCH_ZDOTDIR/.zshenv" ]]; then source "$ORCH_ZDOTDIR/.zshenv"; fi
-if [[ -n $orch_restore && $PATH != "$ORCH_BEAM_PATH":* ]]; then export PATH="$ORCH_BEAM_PATH:$PATH"; fi
-unset orch_restore
+case "$PATH" in
+  "$ORCH_CALLER_PATH"|"$ORCH_CALLER_PATH":*) ;;
+  *":$ORCH_CALLER_PATH") export PATH="$ORCH_CALLER_PATH:${PATH%":$ORCH_CALLER_PATH"}" ;;
+  *) export PATH="$ORCH_CALLER_PATH:$PATH" ;;
+esac
+unset ORCH_CALLER_PATH
