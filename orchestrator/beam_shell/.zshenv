@@ -3,9 +3,14 @@
 # interactive shells put the pins first again in .zprofile, .zshrc and .zlogin.
 ORCH_CALLER_PATH=$PATH
 if [[ -r "$ORCH_ZDOTDIR/.zshenv" ]]; then source "$ORCH_ZDOTDIR/.zshenv"; fi
-case "$PATH" in
-  "$ORCH_CALLER_PATH"|"$ORCH_CALLER_PATH":*) ;;
-  *":$ORCH_CALLER_PATH") export PATH="$ORCH_CALLER_PATH:${PATH%":$ORCH_CALLER_PATH"}" ;;
+case ":$PATH:" in
+  ":$ORCH_CALLER_PATH:"*) ;;
+  *":$ORCH_CALLER_PATH:"*)
+    ORCH_ADDED_PATH=":$PATH:"
+    ORCH_ADDED_PATH="${ORCH_ADDED_PATH%%":$ORCH_CALLER_PATH:"*}:${ORCH_ADDED_PATH#*":$ORCH_CALLER_PATH:"}"
+    ORCH_ADDED_PATH=${ORCH_ADDED_PATH#:}
+    export PATH="$ORCH_CALLER_PATH:${ORCH_ADDED_PATH%:}"
+    ;;
   *) export PATH="$ORCH_CALLER_PATH:$PATH" ;;
 esac
-unset ORCH_CALLER_PATH
+unset ORCH_CALLER_PATH ORCH_ADDED_PATH
