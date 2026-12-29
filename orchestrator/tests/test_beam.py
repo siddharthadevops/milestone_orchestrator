@@ -163,7 +163,8 @@ class TestBeam(unittest.TestCase):
             if not executable:
                 continue
             (self.home / startup).write_text(
-                'export PATH="$WRONG_BIN:$PATH:/last"\nexport ORIGINAL_LOADED=yes\n'
+                'export PATH="$WRONG_BIN:${PATH%:*}:/new:${PATH##*:}:/last"\n'
+                'export ORIGINAL_LOADED=yes\n'
             )
             with mock.patch.dict(os.environ, {
                 "BASH_ENV": str(self.home / "old_env"), "WRONG_BIN": str(self.fake),
@@ -180,7 +181,7 @@ class TestBeam(unittest.TestCase):
                     self.assertEqual(child.returncode, 0, child.stderr)
                     self.assertEqual(child.stdout.splitlines(), [
                         "yes", "29.2.1 1.20.5-otp-29",
-                        os.pathsep.join((received, str(self.fake), "/last")),
+                        received + ":/new:/last",
                     ])
 
     def test_versions_frozen_on_resume_with_no_host_environment_in_state(self):

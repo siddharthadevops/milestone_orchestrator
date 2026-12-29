@@ -8,14 +8,14 @@ fi
 if shopt -q login_shell; then
   ORCH_CALLER_PATH=$ORCH_BEAM_PATH
 fi
-case ":$PATH:" in
-  ":$ORCH_CALLER_PATH:"*) ;;
-  *":$ORCH_CALLER_PATH:"*)
-    ORCH_ADDED_PATH=":$PATH:"
-    ORCH_ADDED_PATH="${ORCH_ADDED_PATH%%":$ORCH_CALLER_PATH:"*}:${ORCH_ADDED_PATH#*":$ORCH_CALLER_PATH:"}"
-    ORCH_ADDED_PATH=${ORCH_ADDED_PATH#:}
-    export PATH="$ORCH_CALLER_PATH:${ORCH_ADDED_PATH%:}"
-    ;;
-  *) export PATH="$ORCH_CALLER_PATH:$PATH" ;;
-esac
-unset ORCH_CALLER_PATH ORCH_ADDED_PATH
+ORCH_NEW_PATH=$PATH:
+PATH=$ORCH_CALLER_PATH
+while [ -n "$ORCH_NEW_PATH" ]; do
+  case ":$PATH:" in
+    *":${ORCH_NEW_PATH%%:*}:"*) ;;
+    *) PATH="$PATH:${ORCH_NEW_PATH%%:*}" ;;
+  esac
+  ORCH_NEW_PATH=${ORCH_NEW_PATH#*:}
+done
+export PATH
+unset ORCH_CALLER_PATH ORCH_NEW_PATH
