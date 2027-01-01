@@ -19,6 +19,7 @@ import argparse
 import base64
 import contextlib
 import copy
+import functools
 import hashlib
 import json
 import math
@@ -50,6 +51,18 @@ from . import verifiers, workareas
 from . import state as st
 
 IMPLEMENTATION_SIZE_ACK = "IMPLEMENTATION_SIZE_CUTOFF_ACK"
+
+_RESUMED_AUTHOR_EPISODE = (
+    "RESUMED AUTHOR EPISODE\n"
+    "Continue the already-admitted author work from the current "
+    "repository bytes; do not rely on text from an earlier provider "
+    "attempt."
+)
+_RESUMED_IMPLEMENTATION = _RESUMED_AUTHOR_EPISODE + (
+    "\nBefore continuing, check for processes left running by the previous "
+    "attempt at this task. Terminate only those you can confidently attribute "
+    "to that attempt. If in doubt, leave them running."
+)
 
 
 class _NoIndependentReclassifier(runners.RunnerError):
@@ -2277,11 +2290,15 @@ class Driver(object):
         """Build fresh routed author attempts without milestone planning."""
         attempt_context = _attempt_context
 
-        def prepare(repair_error):
+        def prepare(repair_error, *, resume_notice=None):
             material = self._milestone_material()
             authority = self._worker_episode_authority(unit, kind)
             self._activate_worker_episode_authority(authority)
             call_recovery = recovery
+            if resume_notice and resume_notice not in (recovery or ""):
+                call_recovery = self._combined_author_recovery(
+                    resume_notice, recovery
+                )
             if repair_error is not None:
                 correction = (
                     "CONTRACT CORRECTION\n"
@@ -2326,8 +2343,8 @@ class Driver(object):
             _attempt_context=attempt_context,
         )
 
-        def prepare(repair_error):
-            prepared = routed_prepare(repair_error)
+        def prepare(repair_error, *, resume_notice=None):
+            prepared = routed_prepare(repair_error, resume_notice=resume_notice)
             material = attempt_context["material"]
             snapshot = canonical_plan.begin_author_call(
                 self.state,
@@ -6263,6 +6280,13 @@ class Driver(object):
                         substituted_for = actual_family
                         dispatch_resolver = substitute
                         session_ref = None
+                        if kind == contracts.KIND_IMPLEMENT:
+                            if prepare_call is not None:
+                                prepare_call = functools.partial(
+                                    prepare_call, resume_notice=_RESUMED_IMPLEMENTATION
+                                )
+                            elif _RESUMED_IMPLEMENTATION not in prompt:
+                                prompt += "\n\n" + _RESUMED_IMPLEMENTATION
                         if kind == "merge_repair":
                             # The one durable handoff is already recorded.
                             # A new provider may only start from the same
@@ -9903,13 +9927,12 @@ class Driver(object):
         else:
             project_context = extensions = roots = None
         battery = None
-        resume_context = (
-            "RESUMED AUTHOR EPISODE\n"
-            "Continue the already-admitted author work from the current "
-            "repository bytes; do not rely on text from an earlier provider "
-            "attempt."
-            if active_task is not None else None
-        )
+        resume_context = None
+        if active_task is not None:
+            resume_context = (
+                _RESUMED_IMPLEMENTATION if kind == contracts.KIND_IMPLEMENT
+                else _RESUMED_AUTHOR_EPISODE
+            )
         material = self._milestone_material()
         author_coordinates = self._author_coordinates(
             unit, kind, active_task
