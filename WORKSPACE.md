@@ -11,10 +11,6 @@ single goal small enough to plan, build, and review as a unit. Several
 roadmap needs can share a milestone when they serve that goal. A project
 can span a sequence of milestones, each opened and closed independently.
 
-For the whole milestone, roughly 5,000 lines of code and documentation
-is a planning guideline. If the goal is larger, consider a sequence of
-bounded milestones. This estimate sets no target for slice count or size.
-
 The **skeleton** restates the goal, sets the scope and non-goals, and
 lists the slices in delivery order. A milestone can have just one slice.
 
@@ -42,9 +38,8 @@ never open this file). Paste the block below into the top prose of your
 so a reviewer reading only your repo knows what a milestone is:
 
 > **Milestones (impl_roadmap).** A milestone is one coherent, bounded
-> increment that can cover several related needs. The rough 5,000-line
-> planning guideline covers the whole milestone including documentation.
-> Its *skeleton* lists one or more *slices* in delivery order.
+> increment that can cover several related needs. Its *skeleton* lists
+> one or more *slices* in delivery order.
 > A slice groups work that should be designed and approved together.
 > Split only when a design decision merits a separate note and approval.
 > Never size a slice by lines of code.
