@@ -59,9 +59,11 @@ _RESUMED_AUTHOR_EPISODE = (
     "attempt."
 )
 _RESUMED_IMPLEMENTATION = _RESUMED_AUTHOR_EPISODE + (
-    "\nBefore continuing, check for processes left running by the previous "
-    "attempt at this task. Terminate only those you can confidently attribute "
-    "to that attempt. If in doubt, leave them running."
+    "\nBefore continuing, check for processes, services, containers and virtual "
+    "machines left running by the previous attempt at this task. If you can "
+    "confirm that the attempt started a resource and nobody else is using it, "
+    "shut it down normally and preserve its data. If it was already running "
+    "before that attempt or you are unsure, leave it running."
 )
 
 
